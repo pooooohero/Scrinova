@@ -1,0 +1,544 @@
+/* ---------- 设计字体（v1 设计文档第 4 章设计系统） ----------
+   Instrument Sans 覆盖拉丁字符，中文回退苹方/微软雅黑；
+   JetBrains Mono 用于 TOTP 码等等宽场景 */
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('./assets/fonts/InstrumentSans-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Instrument Sans';
+  src: url('./assets/fonts/InstrumentSans-Bold.ttf') format('truetype');
+  font-weight: 600 700; /* 设计稿大量使用 600 半粗，用 Bold 文件覆盖 600-700 区间 */
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./assets/fonts/JetBrainsMono-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text',
+    'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Mono', 'Cascadia Code', Consolas, monospace;
+
+  /* Apple 风格中性灰阶（无色偏）+ 单一绿色强调色 */
+  --rail-bg: #f5f5f7;
+  --content-bg: #ffffff;
+  --row-hover: rgba(0, 0, 0, 0.04);
+  --row-selected: rgba(8, 127, 92, 0.1);
+  --label: #1d1d1f;
+  --label-2: #6e6e73;
+  --label-3: #aeaeb2;
+  --hairline: rgba(0, 0, 0, 0.1);
+  --hairline-strong: rgba(0, 0, 0, 0.18);
+  --accent: #087f5c;
+  --accent-hover: #0a6e4f;
+  --accent-tint: rgba(8, 127, 92, 0.12);
+  --danger: #ff3b30;
+  --danger-tint: rgba(255, 59, 48, 0.1);
+  --warn: #ff9500;
+  --ok: #34c759;
+  --tip-bg: rgba(28, 28, 30, 0.92);
+  --tip-fg: #f5f5f7;
+  --card-bg: #ffffff;
+  --card-2-bg: #f2f2f7;
+  --modal-mask: rgba(0, 0, 0, 0.28);
+  --modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.2);
+  --input-bg: #ffffff;
+  --input-border: rgba(0, 0, 0, 0.15);
+  --input-focus: #087f5c;
+  --focus-ring: rgba(8, 127, 92, 0.14);
+  --badge-bg: rgba(0, 0, 0, 0.06);
+  /* 标签胶囊：--tag-c 由组件内联传入（tagColor()），
+     浅色 12% tint、文字向主文字色收 70% 保对比；深色整体加浓 */
+  --tag-tint: 12%;
+}
+
+/* 标签胶囊共享配方（AccountList / AccountDetail / SideNav）：
+   背景 = 标签色 tint，文字 = 标签色与正文色混合（浅色变深、深色变浅） */
+.tag-pill,
+.tag-badge {
+  color: color-mix(in srgb, var(--tag-c, var(--accent)) 70%, var(--label));
+  background: color-mix(in srgb, var(--tag-c, var(--accent)) var(--tag-tint), transparent);
+  border-radius: 999px;
+  font-weight: 500;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.theme-light) {
+    --rail-bg: #131315;
+    --content-bg: #1c1c1e;
+    --row-hover: rgba(255, 255, 255, 0.06);
+    --row-selected: rgba(12, 166, 120, 0.22);
+    --label: #f5f5f7;
+    --label-2: #98989d;
+    --label-3: #636366;
+    --hairline: rgba(255, 255, 255, 0.12);
+    --hairline-strong: rgba(255, 255, 255, 0.22);
+    --accent: #0ca678;
+    --accent-hover: #2bbd90;
+    --accent-tint: rgba(12, 166, 120, 0.25);
+    --danger: #ff453a;
+    --danger-tint: rgba(255, 69, 58, 0.18);
+    --warn: #ff9f0a;
+    --ok: #30d158;
+    --tip-bg: rgba(44, 44, 46, 0.95);
+    --tip-fg: #f5f5f7;
+    --card-bg: #262629;
+    --card-2-bg: #313134;
+    --modal-mask: rgba(0, 0, 0, 0.5);
+    --modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+    --input-bg: #1f1f22;
+    --input-border: rgba(255, 255, 255, 0.2);
+    --input-focus: #0ca678;
+    --focus-ring: rgba(12, 166, 120, 0.2);
+    --badge-bg: rgba(255, 255, 255, 0.1);
+    --tag-tint: 20%;
+  }
+}
+
+/* 手动深色主题（settings.theme = 'dark'）：
+   与上面的系统深色变量完全一致 */
+:root.theme-dark {
+  color-scheme: dark;
+  --rail-bg: #131315;
+  --content-bg: #1c1c1e;
+  --row-hover: rgba(255, 255, 255, 0.06);
+  --row-selected: rgba(12, 166, 120, 0.22);
+  --label: #f5f5f7;
+  --label-2: #98989d;
+  --label-3: #636366;
+  --hairline: rgba(255, 255, 255, 0.12);
+  --hairline-strong: rgba(255, 255, 255, 0.22);
+  --accent: #0ca678;
+  --accent-hover: #2bbd90;
+  --accent-tint: rgba(12, 166, 120, 0.25);
+  --danger: #ff453a;
+  --danger-tint: rgba(255, 69, 58, 0.18);
+  --warn: #ff9f0a;
+  --ok: #30d158;
+  --tip-bg: rgba(44, 44, 46, 0.95);
+  --tip-fg: #f5f5f7;
+  --card-bg: #262629;
+  --card-2-bg: #313134;
+  --modal-mask: rgba(0, 0, 0, 0.5);
+  --modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  --input-bg: #1f1f22;
+  --input-border: rgba(255, 255, 255, 0.2);
+  --input-focus: #0ca678;
+  --focus-ring: rgba(12, 166, 120, 0.2);
+  --badge-bg: rgba(255, 255, 255, 0.1);
+  --tag-tint: 20%;
+}
+
+:root.theme-light {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--label);
+  background: var(--content-bg);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+input,
+textarea,
+select {
+  user-select: text;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+}
+
+/* ---------- 键盘可达性：统一 Apple 式焦点光环 ----------
+   仅键盘聚焦（:focus-visible）时显示，鼠标点击不出现；
+   输入框类已有的 :focus 光环与这里是同一配方，视觉一致 */
+:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+/* ---------- 复选框：appearance:none 自绘（收编原生控件） ----------
+   Windows 原生 checkbox 与 iOS 开关同框很跳，统一为
+   16px 圆角方块 + accent 勾选态；保留原生语义与键盘操作 */
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0 6px 0 0;
+  vertical-align: -3px;
+  border: 1px solid var(--input-border);
+  border-radius: 5px;
+  background: var(--input-bg);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+input[type="checkbox"]:hover {
+  border-color: var(--hairline-strong);
+}
+
+input[type="checkbox"]:checked {
+  border-color: transparent;
+  background: var(--accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.5l2.5 2.5 4.5-5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 10px 10px no-repeat;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--hairline-strong);
+  border-radius: 5px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--label-2);
+  flex: none;
+}
+
+.icon-btn:hover {
+  background: var(--row-hover);
+  color: var(--label);
+}
+
+.icon-btn.active {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--hairline);
+  background: var(--card-bg);
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn:hover {
+  background: var(--row-hover);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn--primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+  padding: 0 20px;
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+/* 主按钮禁用态：不用整体降透明度（绿底 45% 透明会洗成发白），
+   改为浅绿底 + 绿字，保持可辨识的「主操作」暗示 */
+.btn--primary:disabled,
+.btn--primary:disabled:hover {
+  background: var(--accent-tint);
+  border-color: transparent;
+  color: var(--accent);
+  opacity: 1;
+}
+
+.btn--danger {
+  background: var(--danger);
+  border-color: transparent;
+  color: #fff;
+  padding: 0 20px;
+}
+
+.btn--danger:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--danger);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field__label {
+  /* 必须是块级：否则在非 flex 容器里标签会与输入框挤在同一行，
+     和「标签在上」的字段排布不一致（设置页两列表单踩过这个坑） */
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--label-2);
+}
+
+.field__input,
+.field__select,
+.field__textarea {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--input-border);
+  background: var(--input-bg);
+  font-size: 13px;
+  color: var(--label);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.field__input:focus,
+.field__select:focus,
+.field__textarea:focus {
+  border-color: var(--input-focus);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.field__textarea {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 10px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  background: var(--card-2-bg);
+  font-size: 11px;
+  font-family: var(--font-sans);
+  color: var(--label-2);
+}
+
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  background: var(--modal-mask);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 200;
+}
+
+.modal-card {
+  width: 480px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--modal-shadow);
+  overflow: hidden;
+}
+
+.modal-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 0;
+}
+
+.modal-card__title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.modal-card__body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ⚠️ flex 列 + 滚动容器的通坑：子元素默认 flex-shrink:1，内容超出时会被
+   压缩而不是溢出 → scrollHeight 恒等于 clientHeight，滚动条永远不出现。
+   直接子元素必须禁用收缩（深层行内的 flex:1 是横向布局，不受影响） */
+.modal-card__body > * {
+  flex-shrink: 0;
+}
+
+.modal-card__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 18px 18px;
+}
+
+.toast {
+  position: fixed;
+  top: 40px;
+  right: 16px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  background: var(--tip-bg);
+  color: var(--tip-fg);
+  font-size: 13px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+  z-index: 400;
+  pointer-events: none;
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.22s;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 0.25s, transform 0.25s;
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+/* ---------- 全局滚动条（WebView2 默认悬浮式不可见，这里显式画出来） ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--hairline-strong);
+  border-radius: 4px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--label-3);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ---------- 视觉层级规范（全应用统一） ----------
+   页面标题  .t-page    17px / 650 / -0.2px  （列表头、详情标题、回收站、安全中心）
+   弹窗标题  .t-dialog  16px / 600            （模态框标题）
+   区块标题  .t-caption 11px / 600 / label-3 / 0.4px 大写间距（分区小标题）
+   行内主文  .t-name    13px / 550            （账号名、设置项名）
+   行内次文  .t-sub     11px / 400 / label-3  （用户名、说明）
+   字段标签  .t-field   12px / 500 / label-2  （表单 label）
+   提示文本  .t-hint    11.5px / 400 / label-3 / 行高 1.5
+------------------------------------------------------------------ */
+.t-page {
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  color: var(--label);
+}
+
+.t-caption {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--label-3);
+}
+
+.t-hint {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--label-3);
+}
+
+/* ---------- 无障碍：减弱动态效果（v2 设计 §5 无障碍底线） ----------
+   系统开启「减弱动态效果」时，滑入/位移类动效退化为淡入淡出，
+   常驻循环动画（如 loading 旋转）停为静帧 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.15s !important;
+    /* 只保留透明度与颜色过渡：transform 位移（滑入详情/侧栏等）自动退化为淡入淡出 */
+    transition-property: opacity, background-color, color, box-shadow, border-color !important;
+    scroll-behavior: auto !important;
+  }
+}

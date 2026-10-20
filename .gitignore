@@ -1,0 +1,25 @@
+# Local dev environment (never publish)
+environment/
+release/
+
+# Build artifacts
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/Cargo.lock
+app/src-tauri/macos-resources/
+*.exe
+*.dll
+
+# Agent / workspace metadata
+.workbuddy/
+
+# OS junk
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Logs & temp
+*.log
+*.tmp
+app/src-tauri/favicons/

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body { width: 280px; margin: 0; font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #1d1d1f; background: #fff; -webkit-font-smoothing: antialiased; }
+    /* 头部：居中 logo + 标题 */
+    .hero { padding: 18px 16px 12px; text-align: center; }
+    .logo { width: 44px; height: 44px; border-radius: 12px; display: block; margin: 0 auto 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 0 0 1px rgba(0,0,0,.04); }
+    .hero .name { font-size: 15px; font-weight: 650; letter-spacing: -0.2px; }
+    /* 状态卡 */
+    .status { position: relative; margin: 0 14px 10px; padding: 10px 12px; background: #f5f5f7; border-radius: 12px; }
+    .status .line1 { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+    .status .gear { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border: 0; border-radius: 8px;
+      background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; color: #6e6e73; }
+    .status .gear:hover { background: rgba(0,0,0,.06); color: #1d1d1f; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #aeaeb2; flex: none; }
+    .dot.on { background: #0ca678; box-shadow: 0 0 0 3px rgba(12,166,120,.15); }
+    .dot.off { background: #ff3b30; box-shadow: 0 0 0 3px rgba(255,59,48,.12); }
+    .status .desc { font-size: 11.5px; color: #6e6e73; margin-top: 2px; }
+    .status .ver { font-size: 10.5px; color: #aeaeb2; margin-top: 4px; }
+    /* 操作 */
+    .row { padding: 0 14px 8px; display: flex; gap: 8px; }
+    button.act { flex: 1; height: 32px; border: 1px solid rgba(0,0,0,.14); border-radius: 8px; background: #fff;
+      cursor: pointer; font: inherit; font-weight: 500; color: #1d1d1f; }
+    button.act.primary { background: #087F5C; border-color: #087F5C; color: #fff; }
+    button.act:hover { filter: brightness(0.96); }
+    /* 设置区（齿轮展开） */
+    #settings { display: none; padding: 2px 14px 10px; border-top: 1px solid rgba(0,0,0,.06); margin-top: 2px; }
+    #settings.open { display: block; }
+    .opt { padding: 6px 0; display: flex; align-items: center; gap: 7px; font-size: 12px; }
+    .opt input { margin: 0; accent-color: #087F5C; }
+    .opt .hint { color: #aeaeb2; font-size: 10.5px; margin-left: auto; }
+    .opt select { flex: 1; height: 26px; border: 1px solid rgba(0,0,0,.14); border-radius: 7px; font: inherit; background: #fff; min-width: 0; }
+    .sec-title { font-size: 11px; color: #aeaeb2; font-weight: 600; padding: 8px 0 2px; }
+    #diag { margin-top: 6px; }
+    #diag pre { max-height: 160px; overflow: auto; margin: 0 0 6px; padding: 7px 8px; background: #f5f5f7; border-radius: 8px;
+      font: 10.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <div class="hero">
+    <img class="logo" src="icons/32.png" alt="" />
+    <div class="name">Scrinova</div>
+  </div>
+
+  <div class="status">
+    <div class="line1"><span class="dot" id="dot"></span><span id="statusText">检测中…</span></div>
+    <div class="desc" id="tip">正在连接 Scrinova…</div>
+    <button class="gear" id="gearBtn" title="设置与工具" aria-label="设置与工具">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+    <div class="ver" id="ver"></div>
+  </div>
+
+  <div class="row">
+    <button id="fill" class="act primary">填充当前页</button>
+  </div>
+
+  <div id="settings">
+    <div class="sec-title">偏好</div>
+    <div class="opt">
+      <input type="checkbox" id="autoSubmit" />
+      <label for="autoSubmit">填充后自动点登录</label>
+      <span class="hint">有验证码时不提交</span>
+    </div>
+    <div class="opt" id="siteRuleRow" style="display:none">
+      <label for="siteRule" style="flex:none">此站点</label>
+      <select id="siteRule">
+        <option value="">允许（默认）</option>
+        <option value="never-ask">不再询问保存</option>
+        <option value="never-fill">不再自动填充</option>
+      </select>
+    </div>
+    <div class="sec-title">工具</div>
+    <div class="row" style="padding:4px 0 0">
+      <button id="recheck" class="act">重新检测</button>
+      <button id="diagBtn" class="act">诊断字段</button>
+    </div>
+    <div id="diag">
+      <pre id="diagText"></pre>
+      <button id="copyDiag" class="act" style="width:100%">复制诊断结果</button>
+    </div>
+  </div>
+  <div style="height:12px"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

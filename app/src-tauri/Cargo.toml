@@ -1,0 +1,83 @@
+[package]
+name = "scrinova"
+version = "1.0.0"
+description = "Scrinova 密码管理器"
+authors = ["Scrinova"]
+edition = "2021"
+# 双 bin 工程（scrinova + scrinova-host），tauri CLI 需要知道哪个是主程序
+default-run = "scrinova"
+
+[lib]
+name = "scrinova_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Native Messaging 宿主（浏览器扩展 ↔ Scrinova 的 stdio 桥）
+[[bin]]
+name = "scrinova-host"
+path = "src/bin/scrinova-host.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+# 全局快捷键：一键呼出主窗口并聚焦搜索
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+argon2 = "0.5"
+aes-gcm = "0.10"
+rand = "0.8"
+zeroize = "1"
+uuid = { version = "1", features = ["v4"] }
+hmac = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+# HTTP 客户端（默认 rustls，跨平台：Windows / macOS 均可编译）
+ureq = "3"
+base64 = "0.22"
+
+[target."cfg(windows)".dependencies]
+# 后台常驻内存优化：隐藏时通过 ICoreWebView2_19::TrySuspend 挂起渲染进程。
+# 版本必须与 wry（tauri 2.12 → wry 0.57）使用的 webview2-com 保持一致，否则 COM 接口类型不互通。
+webview2-com = "0.39"
+windows-core = "0.62"
+# 工作集修剪：隐藏时对 WebView2 browser 主进程调 EmptyWorkingSet（挂起只释放
+# renderer，browser 进程的工作集不会被自动回收）；
+# 另含命名管道桥与注册表写入（Native Messaging 宿主安装、开机自启）
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Threading",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Registry",
+  # 单实例守护：FindWindowW / ShowWindow / SetForegroundWindow
+  "Win32_UI_WindowsAndMessaging",
+  # 锁屏即锁：WTSRegisterSessionNotification（会话锁定通知）
+  "Win32_System_RemoteDesktop",
+  # 锁屏即锁隐藏窗口：GetModuleHandleW；RegisterClassW/WNDCLASSW 被 Gdi feature 门控
+  "Win32_System_LibraryLoader",
+  "Win32_Graphics_Gdi",
+] }
+
+[target."cfg(unix)".dependencies]
+# macOS：IPC 桥（Unix Domain Socket）与 launchd 自启动用，std 已够；
+# 此段预留给将来需要 objc 绑定（锁屏即锁等）时扩展
+
+
+[features]
+# 生产构建必需：开启后前端产物（frontendDist = ../dist）会被内嵌进二进制。
+# 不开的话 cargo build --release 出来的 exe 会去连 devUrl（http://localhost:1420），
+# 窗口能开但内容全白。构建命令：cargo build --release --features custom-protocol
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.dev]
+opt-level = 1
