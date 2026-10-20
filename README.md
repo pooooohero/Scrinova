@@ -56,7 +56,7 @@
 技术栈：Tauri 2 + Rust + Vue 3 + TypeScript
 
 ```powershell
-git clone https://github.com/<your-name>/Scrinova.git
+git clone https://github.com/pooooohero/Scrinova.git
 cd Scrinova/app
 npm install
 npm run tauri dev      # 开发模式
