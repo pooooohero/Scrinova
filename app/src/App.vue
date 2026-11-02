@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { api } from './api'
 import { actions, store } from './store'
+import { promptState } from './dialog'
 import TitleBar from './components/TitleBar.vue'
 import UnlockScreen from './components/UnlockScreen.vue'
 import SideNav from './components/SideNav.vue'
@@ -20,6 +21,8 @@ import PrivateView from './components/PrivateView.vue'
 import SecretDetail from './components/SecretDetail.vue'
 import SecretEditor from './components/SecretEditor.vue'
 import PrivateGate from './components/PrivateGate.vue'
+import ContextMenu from './components/ContextMenu.vue'
+import PromptDialog from './components/PromptDialog.vue'
 import Icon from './components/Icon.vue'
 
 function onKeydown(e: KeyboardEvent) {
@@ -47,9 +50,39 @@ function onTouch() {
   actions.touchPrivate()
 }
 
+/**
+ * 隐藏态兜底：Tauri 的 app-hidden/app-shown 是主通道，
+ * 但 WebView2 在窗口隐藏时也会发 visibilitychange，两者取并集更稳。
+ */
+function onVisibility() {
+  if (document.visibilityState === 'hidden') {
+    store.windowHidden = true
+  } else {
+    store.windowHidden = false
+    actions.touchActivity()
+  }
+}
+
+/**
+ * 右键治理：屏蔽 WebView 自带的浏览器菜单（后退/刷新/另存为/检查…），
+ * 只保留输入控件上的系统菜单（撤销/复制/粘贴 是用户真正需要的）。
+ * 列表项 / 侧栏等位置的右键由各自组件 preventDefault 后弹我们自己的菜单。
+ */
+function onContextMenu(e: MouseEvent) {
+  const t = e.target as HTMLElement | null
+  const editable =
+    !!t &&
+    (t instanceof HTMLInputElement ||
+      t instanceof HTMLTextAreaElement ||
+      t.isContentEditable)
+  if (!editable) e.preventDefault()
+}
+
 let idleTimer: number | undefined
 let unlistenTrayLock: UnlistenFn | undefined
 let unlistenHotkey: UnlistenFn | undefined
+let unlistenHidden: UnlistenFn | undefined
+let unlistenShown: UnlistenFn | undefined
 let lastAutoSync = Date.now()
 
 function checkAutoSync() {
@@ -92,6 +125,8 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('mousemove', onTouch, { passive: true })
   window.addEventListener('mousedown', onTouch, { passive: true })
+  window.addEventListener('contextmenu', onContextMenu)
+  document.addEventListener('visibilitychange', onVisibility)
   idleTimer = window.setInterval(() => {
     checkIdle()
     checkAutoSync()
@@ -104,15 +139,27 @@ onMounted(() => {
   listen('hotkey-summon', () => {
     if (store.phase === 'ready') store.paletteOpen = true
   }).then((fn) => (unlistenHotkey = fn))
+  // 隐藏到托盘 / 重新显示：停摆或恢复所有轮询（后端在挂起 WebView 前发出）
+  listen('app-hidden', () => {
+    store.windowHidden = true
+  }).then((fn) => (unlistenHidden = fn))
+  listen('app-shown', () => {
+    store.windowHidden = false
+    actions.touchActivity()
+  }).then((fn) => (unlistenShown = fn))
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('mousemove', onTouch)
   window.removeEventListener('mousedown', onTouch)
+  window.removeEventListener('contextmenu', onContextMenu)
+  document.removeEventListener('visibilitychange', onVisibility)
   window.clearInterval(idleTimer)
   unlistenTrayLock?.()
   unlistenHotkey?.()
+  unlistenHidden?.()
+  unlistenShown?.()
 })
 </script>
 
@@ -146,6 +193,11 @@ onBeforeUnmount(() => {
     <ShareImportModal v-if="store.shareImportOpen" />
     <SecretEditor v-if="store.secretEditor" />
     <PrivateGate v-if="store.privateGateOpen" />
+
+    <!-- 全局唯一右键菜单（列表 / 侧栏 / 详情共用） -->
+    <ContextMenu />
+    <!-- 轻量输入/确认框（重命名应用与标签、移除标签） -->
+    <PromptDialog v-if="promptState.open" />
 
     <transition name="toast">
       <div class="toast" v-if="store.toast">{{ store.toast }}</div>

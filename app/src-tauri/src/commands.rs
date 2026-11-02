@@ -78,6 +78,26 @@ pub async fn reorder_accounts(state: State<'_, AppState>, ids: Vec<String>) -> R
     with_vault(&state, |v| v.reorder_accounts(&ids))
 }
 
+// ---------- 批量改名（侧栏右键菜单用） ----------
+
+/// 标签改名：所有账号里 from 换成 to，返回受影响账号数
+#[tauri::command]
+pub async fn rename_tag(state: State<'_, AppState>, from: String, to: String) -> Result<usize, String> {
+    with_vault(&state, |v| v.rename_tag(&from, &to))
+}
+
+/// 删除标签：从所有账号移除，返回受影响账号数
+#[tauri::command]
+pub async fn delete_tag(state: State<'_, AppState>, tag: String) -> Result<usize, String> {
+    with_vault(&state, |v| v.delete_tag(&tag))
+}
+
+/// 应用改名：改该应用下所有账号的标题，返回受影响账号数
+#[tauri::command]
+pub async fn rename_app(state: State<'_, AppState>, from: String, to: String) -> Result<usize, String> {
+    with_vault(&state, |v| v.rename_app(&from, &to))
+}
+
 // ---------- 私密保险库 ----------
 
 /// 解锁门：仅校验主密码（成功后门态由前端会话持有）

@@ -254,6 +254,14 @@ export const api = {
   /** 手动排序：按传入 id 顺序持久化 */
   reorderAccounts: (ids: string[]) => invoke<void>('reorder_accounts', { ids }),
 
+  // 批量改名（侧栏右键菜单）
+  /** 标签改名：所有账号里 from 换成 to，返回受影响账号数 */
+  renameTag: (from: string, to: string) => invoke<number>('rename_tag', { from, to }),
+  /** 从所有账号移除该标签，返回受影响账号数 */
+  deleteTag: (tag: string) => invoke<number>('delete_tag', { tag }),
+  /** 应用改名：改该应用下所有账号的标题，返回受影响账号数 */
+  renameApp: (from: string, to: string) => invoke<number>('rename_app', { from, to }),
+
   listTrash: () => invoke<TrashItem[]>('list_trash'),
   emptyTrash: () => invoke<void>('empty_trash'),
 

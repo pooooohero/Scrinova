@@ -49,7 +49,11 @@ export const store = reactive({
   selectedApp: null as string | null,
   selectedTag: null as string | null,
   sidebarCollapsed: localStorage.getItem('kn.sidebarCollapsed') === '1',
+  /** 侧栏「标签」分区是否收起（默认展开，按用户操作记忆） */
+  tagsCollapsed: localStorage.getItem('kn.tagsCollapsed') === '1',
   searchText: '',
+  /** 打开设置时直接定位到哪个分区（右键菜单「关于/检查更新」用），消费后清空 */
+  settingsPane: '',
 
   detail: null as AccountFull | null,
   paletteOpen: false,
@@ -76,6 +80,8 @@ export const store = reactive({
   toast: '',
   toastTimer: 0,
   lastActivity: Date.now(),
+  /** 窗口已隐藏到托盘：所有轮询类定时器停摆（后端 app-hidden/app-shown 驱动） */
+  windowHidden: false,
 })
 
 /** 全部项目的展示顺序：收藏置顶，其余保持后端顺序（= 用户手动排序） */
@@ -291,6 +297,12 @@ export const actions = {
     localStorage.setItem('kn.sidebarCollapsed', store.sidebarCollapsed ? '1' : '0')
   },
 
+  /** 折叠 / 展开侧栏的「标签」分区 */
+  toggleTags() {
+    store.tagsCollapsed = !store.tagsCollapsed
+    localStorage.setItem('kn.tagsCollapsed', store.tagsCollapsed ? '1' : '0')
+  },
+
   // ---------- 私密保险库 ----------
 
   /** 点侧栏入口：已解锁直接进入；未解锁弹解锁门（停留原视图，关掉门后可再唤起） */
@@ -399,6 +411,29 @@ export const actions = {
 
   // ---------- 账号 CRUD ----------
 
+  /** 打开「新增账号」表单；可选预置应用名 / 标签（侧栏右键与列表按钮共用） */
+  newAccount(preset?: { app?: string; tag?: string }) {
+    store.accountEditor = {
+      mode: 'new',
+      account: {
+        id: null,
+        title: preset?.app ?? '',
+        username: '',
+        password: '',
+        urls: [],
+        totp: null,
+        notes: '',
+        custom_fields: [],
+        tags: preset?.tag ? [preset.tag] : [],
+        dev: false,
+        favorite: false,
+        clone_src: null,
+        pw_history: [],
+        updated_at: null,
+      },
+    }
+  },
+
   async saveAccount(account: AccountFull): Promise<AccountListItem> {
     const item = await api.saveAccount(account)
     await reloadCore()
@@ -435,6 +470,35 @@ export const actions = {
       showToast(typeof e === 'string' ? e : '保存排序失败')
       await reloadCore()
     }
+  },
+
+  // ---------- 批量维护（侧栏右键：应用 / 标签改名与删除） ----------
+
+  async renameApp(from: string, to: string) {
+    const n = await api.renameApp(from, to)
+    await reloadCore()
+    if (store.selectedApp === from) store.selectedApp = to.trim()
+    showToast(n ? `已重命名 ${n} 个账号` : '没有需要重命名的账号')
+    return n
+  },
+
+  async renameTag(from: string, to: string) {
+    const n = await api.renameTag(from, to)
+    await reloadCore()
+    if (store.selectedTag === from) store.selectedTag = to.trim()
+    showToast(n ? `已更新 ${n} 个账号的标签` : '没有账号使用该标签')
+    return n
+  },
+
+  async deleteTag(tag: string) {
+    const n = await api.deleteTag(tag)
+    await reloadCore()
+    if (store.view === 'tag' && store.selectedTag === tag) {
+      store.view = 'all'
+      store.selectedTag = null
+    }
+    showToast(n ? `已从 ${n} 个账号移除标签` : '没有账号使用该标签')
+    return n
   },
 
   // ---------- 设置 ----------

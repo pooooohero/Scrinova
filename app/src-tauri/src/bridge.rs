@@ -24,33 +24,197 @@ use crate::AppState;
 
 // ---------- 共享：诊断日志 ----------
 
-/// 诊断日志（临时目录 kn-bridge.log），排查 IPC 问题时用
+/// 诊断日志（临时目录 kn-bridge.log），排查 IPC 问题时用。
+/// 限长 512 KB：超了直接截断重写，避免长期运行把 %TEMP% 慢慢撑大。
 fn blog(msg: &str) {
     use std::io::Write;
+    const MAX_BYTES: u64 = 512 * 1024;
     let path = std::env::temp_dir().join("kn-bridge.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    let too_big = std::fs::metadata(&path)
+        .map(|m| m.len() > MAX_BYTES)
+        .unwrap_or(false);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true);
+    if too_big {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    if let Ok(mut f) = opts.open(path) {
         let _ = writeln!(f, "{msg}");
     }
 }
 
 // ---------- 共享：URL 主机提取 ----------
 
-/// 提取 URL 主机名（小写、去 www. 前缀）
-pub fn host_of(url: &str) -> Option<String> {
-    let with_scheme = if url.starts_with("http") {
-        url.to_string()
-    } else {
-        format!("https://{url}")
+/// 拆出站点的「主机 + 非默认端口」。
+///
+/// 关键点：**端口要保留**。同一域名的不同端口是不同服务（`localhost:3000` 与
+/// `localhost:8080`、`example.com:8443` 与 `example.com`），只按主机名匹配会让
+/// 两个端口的账号互相覆盖（保存/更新时把另一个端口的密码冲掉）。
+/// http:80 / https:443 视作默认端口，不写进键里，避免老账号（地址里没写端口）失配。
+pub fn site_parts(url: &str) -> Option<(String, Option<u16>)> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (scheme, rest) = match trimmed.split_once("://") {
+        Some((s, r)) => (s.to_lowercase(), r),
+        None => ("https".to_string(), trimmed),
     };
-    let after = with_scheme.split_once("://")?.1;
-    let host = after.split('/').next()?;
-    let host = host.split('@').next_back().unwrap_or(host);
-    let host = host.split(':').next()?;
+    let authority = rest
+        .split(|c| c == '/' || c == '?' || c == '#')
+        .next()
+        .unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    if authority.is_empty() {
+        return None;
+    }
+    // 区分 [::1]:8080（IPv6）与 host:port
+    let (host_raw, port_raw) = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(i) => (
+                &authority[..=i],
+                authority[i + 1..].strip_prefix(':').unwrap_or(""),
+            ),
+            None => (authority, ""),
+        }
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => (h, p),
+            // 端口位置不是数字（畸形地址）：整段当主机名，忽略端口
+            Some((h, _)) => (h, ""),
+            None => (authority, ""),
+        }
+    };
+    let host = host_raw.to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
     if host.is_empty() {
         return None;
     }
-    let host = host.to_lowercase();
-    Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
+    let default_port = match scheme.as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => 0,
+    };
+    let port = port_raw
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p != 0 && !(default_port != 0 && *p == default_port));
+    Some((host, port))
+}
+
+/// 站点键：`host` 或 `host:port`（只有非默认端口才带端口）
+pub fn site_key(url: &str) -> Option<String> {
+    let (h, p) = site_parts(url)?;
+    Some(match p {
+        Some(p) => format!("{h}:{p}"),
+        None => h,
+    })
+}
+
+// ---------- 同主域匹配（宿主页在 login./passport. 子域时也能取到账号） ----------
+
+/// 常见的「两段式」公共后缀：命中时把可注册域取到第三段（a.b.com.cn → b.com.cn）
+const MULTI_SUFFIX: &[&str] = &[
+    "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn", "com.hk", "com.tw",
+    "com.sg", "com.my", "co.jp", "ne.jp", "or.jp", "co.kr", "co.uk", "org.uk", "ac.uk",
+    "gov.uk", "me.uk", "com.au", "net.au", "org.au", "co.nz", "com.br", "com.mx",
+    "co.in", "co.za", "com.ru", "com.tr", "com.sa", "com.ar",
+];
+
+/// 共享托管后缀：这些域下每个子域属于不同的人，绝不能做同主域匹配
+/// （否则 mine.github.io 的密码会被填到 attacker.github.io）
+const SHARED_SUFFIX: &[&str] = &[
+    "github.io", "githubusercontent.com", "gitlab.io", "gitee.io", "pages.dev",
+    "workers.dev", "netlify.app", "vercel.app", "herokuapp.com", "azurewebsites.net",
+    "cloudfront.net", "s3.amazonaws.com", "aliyuncs.com", "myqcloud.com", "qiniudn.com",
+    "blogspot.com", "appspot.com", "firebaseapp.com", "web.app", "glitch.me",
+    "onrender.com", "fly.dev", "ngrok.io", "ngrok-free.app", "duckdns.org", "no-ip.org",
+    "myshopify.com", "readthedocs.io", "surge.sh", "repl.co", "weebly.com", "wixsite.com",
+    "wordpress.com", "tumblr.com", "notion.site", "sharepoint.com", "googleusercontent.com",
+];
+
+/// 可注册域（eTLD+1）启发式提取。
+/// 返回 None 表示「不该做同主域匹配」：单标签主机、IP、以及共享托管后缀。
+pub fn base_domain(host: &str) -> Option<String> {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return None;
+    }
+    let last2 = labels[labels.len() - 2..].join(".");
+    if SHARED_SUFFIX.contains(&last2.as_str()) {
+        return None;
+    }
+    let take = if MULTI_SUFFIX.contains(&last2.as_str()) { 3 } else { 2 };
+    if labels.len() < take {
+        // 例如 a.com.cn 这种「比公共后缀多一段」的情况，直接给最后两段
+        return Some(last2);
+    }
+    Some(labels[labels.len() - take..].join("."))
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::{base_domain, site_key, site_parts};
+
+    #[test]
+    fn site_parts_strips_www_keeps_port() {
+        assert_eq!(
+            site_parts("https://WWW.Example.com:8443/login").map(|(h, p)| (h, p)),
+            Some(("example.com".into(), Some(8443)))
+        );
+        assert_eq!(site_parts("example.com/path").map(|(h, _)| h), Some("example.com".into()));
+    }
+
+    #[test]
+    fn site_key_keeps_non_default_port() {
+        // 同域名不同端口必须是不同站点，否则保存/更新会互相覆盖
+        assert_eq!(site_key("http://localhost:3000/login").as_deref(), Some("localhost:3000"));
+        assert_eq!(site_key("http://localhost:8080").as_deref(), Some("localhost:8080"));
+        assert_ne!(site_key("http://localhost:3000"), site_key("http://localhost:8080"));
+        assert_eq!(site_key("https://example.com:8443/x").as_deref(), Some("example.com:8443"));
+        assert_ne!(site_key("https://example.com:8443"), site_key("https://example.com"));
+    }
+
+    #[test]
+    fn site_key_drops_default_port() {
+        assert_eq!(site_key("https://example.com:443/a").as_deref(), Some("example.com"));
+        assert_eq!(site_key("http://example.com:80").as_deref(), Some("example.com"));
+        assert_eq!(site_key("https://example.com").as_deref(), Some("example.com"));
+        assert_eq!(site_key("example.com:443").as_deref(), Some("example.com"));
+    }
+
+    #[test]
+    fn site_parts_handles_ipv6_and_userinfo() {
+        assert_eq!(site_parts("http://[::1]:8080/").map(|(h, p)| (h, p)), Some(("[::1]".into(), Some(8080))));
+        assert_eq!(site_parts("https://user:pw@example.com:9443/").map(|(h, p)| (h, p)), Some(("example.com".into(), Some(9443))));
+        assert_eq!(site_parts("https://example.com:abc/").map(|(h, _)| h), Some("example.com".into()));
+        assert_eq!(site_parts(""), None);
+    }
+
+    #[test]
+    fn base_domain_matches_subdomains() {
+        let same = |a: &str, b: &str| base_domain(a).is_some() && base_domain(a) == base_domain(b);
+        assert!(same("passport.qq.com", "qq.com"));
+        assert!(same("login.taobao.com", "www.taobao.com"));
+        assert!(same("a.b.com.cn", "d.b.com.cn"), "com.cn 是三段式后缀");
+        assert!(same("shop.example.co.uk", "login.example.co.uk"));
+        assert!(!same("x.co.uk", "y.co.uk"), "co.uk 下两个不同注册域");
+        assert!(!same("example.com", "example.org"));
+    }
+
+    #[test]
+    fn base_domain_refuses_shared_hosting() {
+        assert!(base_domain("foo.github.io").is_none());
+        assert!(base_domain("mine.vercel.app").is_none());
+        assert!(base_domain("oss.aliyuncs.com").is_none());
+        assert!(base_domain("localhost").is_none());
+        assert!(base_domain("127.0.0.1").is_none());
+    }
 }
 
 // ---------- 共享：消息处理（协议层，与传输无关） ----------
@@ -98,30 +262,71 @@ fn dispatch(app: &tauri::AppHandle, v: &serde_json::Value) -> String {
             if !guard.status().unlocked {
                 return r#"{"ok":false,"error":"locked"}"#.to_string();
             }
-            let want = match host_of(url) {
-                Some(h) => h,
+            let want = match site_parts(url) {
+                Some(v) => v,
                 None => return r#"{"ok":true,"accounts":[]}"#.to_string(),
             };
+            let (want_host, want_port) = want;
+            let want_key = match want_port {
+                Some(p) => format!("{want_host}:{p}"),
+                None => want_host.clone(),
+            };
+            let want_base = base_domain(&want_host);
             let items = match guard.list_accounts() {
                 Ok(l) => l,
                 Err(e) => return format!(r#"{{"ok":false,"error":{}}}"#, json_str(&e)),
             };
-            let mut out: Vec<serde_json::Value> = Vec::new();
+            // 两级匹配：站点（主机 + 端口）精确命中优先；一个都没有时才放宽到「同主域」，
+            // 同主域放宽也要求端口一致——跨端口是另一个服务，不能共用凭证。
+            let mut exact: Vec<serde_json::Value> = Vec::new();
+            let mut by_domain: Vec<serde_json::Value> = Vec::new();
             for it in items {
                 let full = match guard.get_account(&it.id) {
                     Ok(f) => f,
                     Err(_) => continue,
                 };
-                let hit = full.urls.iter().any(|u| host_of(&u.url).as_deref() == Some(want.as_str()));
-                if hit {
-                    out.push(serde_json::json!({
-                        "id": it.id,
-                        "title": it.title,
-                        "username": full.username,
-                        "password": full.password,
-                        "url": full.urls.first().map(|u| u.url.clone()).unwrap_or_default(),
-                    }));
+                let mut is_exact = false;
+                let mut is_domain = false;
+                for u in &full.urls {
+                    let Some((h, p)) = site_parts(&u.url) else { continue };
+                    if h == want_host && p == want_port {
+                        is_exact = true;
+                        break;
+                    }
+                    if p == want_port {
+                        if let (Some(wb), Some(hb)) = (want_base.as_deref(), base_domain(&h).as_deref())
+                        {
+                            if wb == hb {
+                                is_domain = true;
+                            }
+                        }
+                    }
                 }
+                if !is_exact && !is_domain {
+                    continue;
+                }
+                let matched_by = if is_exact { "exact" } else { "domain" };
+                let payload = serde_json::json!({
+                    "id": it.id,
+                    "title": it.title,
+                    "username": full.username,
+                    "password": full.password,
+                    "url": full.urls.first().map(|u| u.url.clone()).unwrap_or_default(),
+                    "match": matched_by,
+                    "site": site_key(url).unwrap_or_default(),
+                });
+                if is_exact {
+                    exact.push(payload);
+                } else {
+                    by_domain.push(payload);
+                }
+            }
+            let out = if exact.is_empty() { by_domain } else { exact };
+            if !out.is_empty() {
+                blog(&format!(
+                    "get site={want_key} hits={}",
+                    out.len()
+                ));
             }
             format!(r#"{{"ok":true,"accounts":{}}}"#, serde_json::to_string(&out).unwrap_or_default())
         }
@@ -148,6 +353,22 @@ fn dispatch(app: &tauri::AppHandle, v: &serde_json::Value) -> String {
             let username = v["username"].as_str().unwrap_or("").to_string();
             match guard.get_account(aid) {
                 Ok(mut acc) => {
+                    // 防误覆盖：请求里带了 URL 时，要求该账号确实覆盖这个站点（含端口）。
+                    // 同一域名的不同端口是不同服务，绝不能拿 :3000 的账号去改 :8080 的密码。
+                    // 老版本扩展不带 url，跳过校验以保持兼容。
+                    if let Some(key) = v["url"].as_str().and_then(site_key) {
+                        let covers = acc
+                            .urls
+                            .iter()
+                            .filter_map(|u| site_key(&u.url))
+                            .any(|k| k == key);
+                        if !acc.urls.is_empty() && !covers {
+                            return format!(
+                                r#"{{"ok":false,"error":{}}}"#,
+                                json_str("该账号不匹配当前站点（可能是同域名不同端口），已拒绝覆盖")
+                            );
+                        }
+                    }
                     if !password.is_empty() {
                         acc.password = password;
                     }
@@ -169,11 +390,12 @@ fn dispatch(app: &tauri::AppHandle, v: &serde_json::Value) -> String {
             let url = v["url"].as_str().unwrap_or("").trim().to_string();
             let username = v["username"].as_str().unwrap_or("").to_string();
             let password = v["password"].as_str().unwrap_or("").to_string();
+            // 默认标题带上非默认端口（localhost:3000 / localhost:8080 才分得清）
             let title = v["title"]
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string())
-                .unwrap_or_else(|| host_of(&url).unwrap_or_else(|| "未命名".into()));
+                .unwrap_or_else(|| site_key(&url).unwrap_or_else(|| "未命名".into()));
             let account = AccountFull {
                 id: None,
                 title,

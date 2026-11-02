@@ -34,6 +34,8 @@ const cloneTitle = computed(() => {
 
 async function tick() {
   if (!account.value?.id) return
+  // 隐藏到托盘后不再每秒打 IPC 取码（取到也没人看，白解密一次）
+  if (store.windowHidden) return
   try {
     totp.value = await api.totpNow(account.value.id)
     totpError.value = ''
@@ -47,6 +49,8 @@ function startTimer() {
   window.clearInterval(timer)
   totp.value = null
   totpError.value = ''
+  // 没有 TOTP 的账号不必起 1 秒轮询：原来会每秒发起一次必然报错的 IPC
+  if (!account.value?.totp) return
   tick()
   timer = window.setInterval(tick, 1000)
 }
@@ -64,6 +68,14 @@ watch(
 )
 
 onBeforeUnmount(() => window.clearInterval(timer))
+
+// 编辑账号时可能新增/移除 TOTP（id 不变），这里跟着重建轮询
+watch(
+  () => !!account.value?.totp,
+  () => {
+    if (account.value?.id) startTimer()
+  },
+)
 
 const codeDisplay = computed(() => {
   const code = totp.value?.code ?? ''
@@ -215,7 +227,9 @@ async function copyHistory(pw: string) {
         <div class="detail__head-main">
           <h2 class="detail__title">{{ account.title }}</h2>
           <div class="detail__head-meta" v-if="account.tags && account.tags.length">
-            <span class="tag-pill" v-for="t in account.tags" :key="t" :style="{ '--tag-c': tagColor(t) }">{{ t }}</span>
+            <span class="tag" v-for="t in account.tags" :key="t" :style="{ '--tag-c': tagColor(t) }">
+              <span class="tag__name">{{ t }}</span>
+            </span>
           </div>
         </div>
         <div class="detail__head-actions">
@@ -298,8 +312,15 @@ async function copyHistory(pw: string) {
         <!-- 标签行（所有账号通用：点标签移除，＋ 新增） -->
         <section class="detail__tags">
           <span class="detail__tags-label">标签</span>
-          <span class="tag-badge" v-for="t in account.tags" :key="t" :style="{ '--tag-c': tagColor(t) }" @click="removeTag(t)" title="点击移除">
-            {{ t }}
+          <span
+            class="tag tag--box"
+            v-for="t in account.tags"
+            :key="t"
+            :style="{ '--tag-c': tagColor(t) }"
+            @click="removeTag(t)"
+            title="点击移除"
+          >
+            <span class="tag__name">{{ t }}</span>
             <Icon name="x" :size="9" />
           </span>
           <button class="tag-add" v-if="!addingTag" @click="addingTag = true">＋</button>
@@ -600,40 +621,31 @@ async function copyHistory(pw: string) {
   margin-right: 2px;
 }
 
-.tag-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 10.5px;
-  padding: 2px 8px;
-  cursor: default;
-}
-
-/* 详情头部的标签胶囊（全局配方给颜色/形状，这里给排版） */
-.detail__head-meta .tag-pill {
+/* 标签形态统一由全局 .tag 提供，这里只补详情页的排版细节 */
+.detail__head-meta .tag {
   font-size: 11px;
-  padding: 1px 9px;
 }
 
-.tag-badge svg {
+.detail__tags .tag--box svg {
   opacity: 0;
+  transition: opacity 0.15s;
 }
 
-.tag-badge:hover svg {
-  opacity: 0.7;
+.detail__tags .tag--box:hover svg {
+  opacity: 0.6;
 }
 
 .tag-add {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--label-3);
-  border: 1px dashed var(--hairline-strong);
+  padding: 2px 6px;
   border-radius: 6px;
-  padding: 1px 8px;
+  transition: background 0.15s, color 0.15s;
 }
 
 .tag-add:hover {
   color: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-tint);
 }
 
 .tag-add-input {

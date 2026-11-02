@@ -21,8 +21,10 @@
     })
   }
 
+  // 注意：这里**不**排除 readOnly —— 不少站点给账号/密码框加 readonly 挡自动填充，
+  // 真正写入时由 setValue 先解除 readonly（见下方），不能因此在分类阶段就把字段丢掉
   function isVisible(el) {
-    if (!el || el.disabled || el.readOnly) return false
+    if (!el || el.disabled) return false
     const r = el.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0) return false
     const st = window.getComputedStyle(el)
@@ -77,6 +79,44 @@
   }
 
   /**
+   * 深度查询：穿透开放 shadow root。
+   * 有些站点把登录框封装进自定义元素（<login-form> 的 shadow 里），
+   * 普通 document.querySelectorAll 完全看不到那些 input，表现就是「完全不填充」。
+   */
+  function deepQueryAll(selector, root) {
+    const out = []
+    const walk = (node) => {
+      if (!node || !node.querySelectorAll) return
+      out.push(...node.querySelectorAll(selector))
+      for (const el of node.querySelectorAll('*')) {
+        if (el.shadowRoot) walk(el.shadowRoot)
+      }
+    }
+    walk(root || document)
+    return out
+  }
+
+  /** 密码类字段的名称特征（type=text 但实际是密码框时的兜底判定） */
+  const RX_PWD = /passw|passwd|pwd|密码|口令|\bpin\b/
+
+  /**
+   * 伪密码框：type=text 但用 CSS 把字遮起来。
+   * 部分国产站点为挡自动填充会把密码框写成 text + -webkit-text-security:disc，
+   * 单看 type 会判定「没有密码框」而只填账号。
+   */
+  function looksMaskedText(el) {
+    try {
+      const st = window.getComputedStyle(el)
+      const ts = (st.webkitTextSecurity || st.getPropertyValue('-webkit-text-security') || '')
+        .trim()
+        .toLowerCase()
+      return ts !== '' && ts !== 'none'
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * 表单字段分类。策略（按可靠度排序）：
    * 1) 密码框：type=password（最可靠）
    * 2) 动态验证码：autocomplete=one-time-code 或特征串命中
@@ -86,12 +126,20 @@
    * 5) 搜索框、按钮类、隐藏元素一律排除
    */
   function classifyInputs() {
-    const inputs = Array.from(document.querySelectorAll('input')).filter(
-      (el) => el.type !== 'hidden' && isVisible(el),
+    const inputs = deepQueryAll('input').filter(
+      (el) => (el.type || '').toLowerCase() !== 'hidden' && isVisible(el),
     )
 
-    // 1) 密码框
-    const pwd = inputs.find((el) => (el.type || '').toLowerCase() === 'password') || null
+    // 1) 密码框：type=password 最可靠；没有时退到「遮字文本框 / 名称含密码」
+    let pwd = inputs.find((el) => (el.type || '').toLowerCase() === 'password') || null
+    if (!pwd) {
+      pwd =
+        inputs.find((el) => isTextish(el) && looksMaskedText(el)) ||
+        inputs.find(
+          (el) => isTextish(el) && RX_PWD.test(signature(el)) && !RX.code.test(signature(el)),
+        ) ||
+        null
+    }
 
     // 排除按钮类 / 搜索框，剩下的才是候选文本框
     const usable = inputs.filter((el) => {
@@ -102,20 +150,30 @@
       return true
     })
 
-    // 2) 动态验证码（排除密码框）
-    const code = usable.find((el) => RX.code.test(signature(el))) || null
+    // 2) 动态验证码（排除密码框与密码类字段）
+    const code =
+      usable.find((el) => RX.code.test(signature(el)) && !RX_PWD.test(signature(el))) || null
 
-    // 3) 用户名：与密码框同容器、且位于密码框之前
+    const pickUser = (list) => {
+      const named = list.filter(
+        (el) => RX.user.test(signature(el)) || el.type === 'email' || el.type === 'tel',
+      )
+      return named[0] || null
+    }
+
+    // 3) 用户名：优先「密码框之前、同一容器内」，找不到再放宽到全文档
     let user = null
     if (pwd) {
       const scope = pwd.closest('form') || document.body
       const before = usable.filter(
         (el) => el !== code && isTextish(el) && scope.contains(el) && isBefore(el, pwd),
       )
-      const matched = before.filter(
-        (el) => RX.user.test(signature(el)) || el.type === 'email' || el.type === 'tel',
-      )
-      user = matched[0] || before[before.length - 1] || null
+      user = pickUser(before) || before[before.length - 1] || null
+
+      // 账号框和密码框不在同一个 form / 容器里（常见于只用 div 拼的登录页）
+      if (!user) {
+        user = pickUser(usable.filter((el) => el !== code && isTextish(el) && isBefore(el, pwd)))
+      }
 
       // 极少见：账号框排在密码框后面（仅当前面完全没有候选时才考虑）
       if (!user) {
@@ -130,10 +188,7 @@
     } else {
       // 4) 分步登录 / 只有账号的页面
       const texts = usable.filter((el) => el !== code && isTextish(el))
-      const matched = texts.filter(
-        (el) => RX.user.test(signature(el)) || el.type === 'email' || el.type === 'tel',
-      )
-      user = matched[0] || (texts.length === 1 ? texts[0] : null)
+      user = pickUser(texts) || (texts.length === 1 ? texts[0] : null)
     }
 
     return { user, pwd, code }
@@ -144,7 +199,8 @@
     const lines = []
     lines.push(`URL: ${location.href}`)
     lines.push(`frames: ${window.top === window ? 'top' : 'iframe'}`)
-    const all = Array.from(document.querySelectorAll('input, textarea')).slice(0, 24)
+    lines.push(`host: ${getHost()}  challenge: ${detectChallenge() ? 'yes' : 'no'}`)
+    const all = deepQueryAll('input, textarea').slice(0, 24)
     all.forEach((el, i) => {
       const t = (el.type || el.tagName).toLowerCase()
       const vis = isVisible(el)
@@ -166,7 +222,7 @@
         })(),
       }
       lines.push(
-        `[${d.i}] ${d.tag}/${d.type} name="${d.name}" id="${d.id}" ac="${d.autocomplete}" ph="${d.placeholder}" vis=${d.visible} ro=${d.readonly} size=${d.rect}`,
+        `[${d.i}] ${d.tag}/${d.type} name="${d.name}" id="${d.id}" ac="${d.autocomplete}" ph="${d.placeholder}" vis=${d.visible} ro=${d.readonly} ms=${looksMaskedText(el) ? 1 : 0} val=${d.valueLen} size=${d.rect}`,
       )
     })
     const f = classifyInputs()
@@ -238,8 +294,8 @@
     return false
   }
 
-  /** 图形验证码检测（用于提示用户手动完成） */
-  function detectCaptcha() {
+  /** 图形验证码图片检测（用于提示用户手动完成） */
+  function detectCaptchaImg() {
     const nodes = Array.from(document.querySelectorAll('img, canvas, svg'))
     for (const el of nodes) {
       if (el.tagName === 'SVG' && el.closest('[class*="icon"],[class*="logo"]')) continue
@@ -254,14 +310,183 @@
     return null
   }
 
+  // ---------- 挑战类验证（图形码 / 滑块 / 点选）----------
+  // 滑块验证通常是「点登录 → 弹窗 → 拖过去 → 才真正提交」。
+  // 扩展若在弹窗出现后继续自动点登录，弹窗会一次次被顶掉，用户永远没法手动拖，
+  // 所以这里做两件事：① 认出挑战存在 ② 认出后不再自动提交（并在本页记住）
+
+  const CHALLENGE_SELECTORS = [
+    '#nc_1_wrapper', '.nc-container', '.nc_scale', '.nc_iconfont',
+    '.geetest_holder', '.geetest_panel', '.geetest_box',
+    '.yidun', '.yidun_panel', '[id*="tcaptcha"]', '[class*="tcaptcha"]',
+    'iframe[src*="captcha"]', 'iframe[src*="verify"]',
+    '[class*="slider-verify"]', '[class*="slide-verify"]', '[class*="drag-verify"]',
+    '[class*="verify-slider"]', '[class*="verify-wrap"]', '[class*="captcha"]', '[id*="captcha"]',
+  ]
+
+  const CHALLENGE_TEXT = /向右滑动|拖动滑块|按住滑块|滑动验证|拖动下方|拖动到最右|请完成(安全)?验证|安全验证|人机验证|滑动以完成/
+
+  /** 便宜的可见性判定：一次合并查询扫挑战容器，不读整页文本 */
+  function challengeVisible() {
+    let nodes = []
+    try {
+      nodes = deepQueryAll(CHALLENGE_SELECTORS.join(','))
+    } catch {
+      // 合并选择器万一不被支持就逐个退回去
+      for (const sel of CHALLENGE_SELECTORS) {
+        try {
+          nodes = nodes.concat(deepQueryAll(sel))
+        } catch {
+          /* 忽略 */
+        }
+      }
+    }
+    for (const el of nodes) {
+      if (!el || !el.getBoundingClientRect) continue
+      // 隐藏的挑战容器（先渲染后显示 / 验证通过后藏起来）不算
+      if (isVisible(el)) return el
+    }
+    return null
+  }
+
+  // 整页 innerText 会触发重排，代价不低 → 1.5 秒缓存
+  let challengeTextCache = { at: 0, hit: null }
+  function challengeTextHit() {
+    const now = Date.now()
+    if (now - challengeTextCache.at < 1500) return challengeTextCache.hit
+    let hit = null
+    const body = document.body
+    if (body) {
+      const text = ((body.innerText || '') + '').slice(0, 20000)
+      if (CHALLENGE_TEXT.test(text)) hit = body
+    }
+    challengeTextCache = { at: now, hit }
+    return hit
+  }
+
+  /** 综合判定：挑战组件可见 / 页面出现滑块文案 / 图形验证码图片 */
+  function detectChallenge() {
+    return challengeVisible() || challengeTextHit() || detectCaptchaImg()
+  }
+
+  // ---------- 自动提交闸门（跨 reload 生效，防滑块弹窗无限循环）----------
+  // sessionStorage 在同一标签页内跨页面重载保留：即使提交后整页刷新 / iframe 重载、
+  // 每份 content script 都是新的实例，也仍然记得「刚刚已经自动提交过」。
+  const LEDGER_KEY = 'kn:autosubmit'
+  const CHALLENGE_KEY = 'kn:challenge'
+  const SUBMIT_WINDOW_MS = 90_000 // 90 秒内同一站点最多自动提交 2 次
+  const SUBMIT_LIMIT = 2
+  const CHALLENGE_TTL_MS = 10 * 60_000 // 出现过挑战 → 10 分钟内不再自动提交
+
+  function kvRead(key) {
+    try {
+      return JSON.parse(sessionStorage.getItem(key) || '{}') || {}
+    } catch {
+      return {}
+    }
+  }
+  function kvWrite(key, val) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(val))
+    } catch {
+      /* 隐私模式等场景写不进去，退化为「本页内防重」 */
+    }
+  }
+  function recentSubmits() {
+    const map = kvRead(LEDGER_KEY)
+    const now = Date.now()
+    const list = (map[getHost()] || []).filter((t) => now - t < SUBMIT_WINDOW_MS)
+    map[getHost()] = list
+    kvWrite(LEDGER_KEY, map)
+    return list
+  }
+  function noteSubmit() {
+    const map = kvRead(LEDGER_KEY)
+    const now = Date.now()
+    const list = (map[getHost()] || []).filter((t) => now - t < SUBMIT_WINDOW_MS)
+    map[getHost()] = [...list, now].slice(-8)
+    kvWrite(LEDGER_KEY, map)
+  }
+  function submitBudgetLeft() {
+    return Math.max(0, SUBMIT_LIMIT - recentSubmits().length)
+  }
+  function noteChallenge() {
+    const map = kvRead(CHALLENGE_KEY)
+    map[getHost()] = Date.now()
+    kvWrite(CHALLENGE_KEY, map)
+  }
+  function challengeRecent() {
+    const t = kvRead(CHALLENGE_KEY)[getHost()] || 0
+    return !!t && Date.now() - t < CHALLENGE_TTL_MS
+  }
+
+  /** 提交后 15 秒内持续观察：一旦弹出验证码/滑块就记下来，此后不再自动提交 */
+  let challengeWatch = 0
+  function watchChallengeAfterSubmit() {
+    window.clearInterval(challengeWatch)
+    const deadline = Date.now() + 15_000
+    challengeWatch = window.setInterval(() => {
+      if (Date.now() > deadline) {
+        window.clearInterval(challengeWatch)
+        return
+      }
+      if (detectChallenge()) {
+        window.clearInterval(challengeWatch)
+        noteChallenge()
+        toast('检测到验证码/滑块，请在弹窗内手动完成验证', 'warn')
+      }
+    }, 1000)
+  }
+
+  /**
+   * 写入字段值，返回是否真的写进去了。
+   * 三个现实世界的坑：
+   * ① 站点给账号/密码框加 readonly 挡自动填充 → 先解除 readonly 再写；
+   * ② 站点用框架（React/Vue）托管 value → 必须用原型上的原生 setter 才能触发变更；
+   * ③ 拿不到原型 setter 时退回直接赋值，写没写进去要回读验证。
+   */
   function setValue(el, value) {
-    if (!el || value == null || value === '') return
+    if (!el || value == null || value === '') return false
+    if (el.readOnly) {
+      try {
+        el.removeAttribute('readonly')
+      } catch {
+        /* 忽略 */
+      }
+    }
+    try {
+      el.focus({ preventScroll: true })
+    } catch {
+      /* 忽略 */
+    }
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set
-    setter.call(el, value)
-    el.dispatchEvent(new Event('input', { bubbles: true }))
+    let ok = false
+    try {
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value')
+      if (desc && desc.set) {
+        desc.set.call(el, value)
+        ok = el.value === value
+      }
+    } catch {
+      ok = false
+    }
+    if (!ok) {
+      try {
+        el.value = value
+        ok = el.value === value
+      } catch {
+        /* 忽略 */
+      }
+    }
+    try {
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }))
+    } catch {
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }
     el.dispatchEvent(new Event('change', { bubbles: true }))
     el.dispatchEvent(new Event('blur', { bubbles: true }))
+    // 被 maxlength 截断 / 被页面监听器改写时，值非空也算填过了
+    return ok || (el.value || '').length > 0
   }
 
   // ---------- 统一提示（右上角卡片堆叠，全站样式一致） ----------
@@ -454,25 +679,41 @@
     return btns.length === 1 ? btns[0] : null
   }
 
-  /** 触发提交（点击；必要时补一次 requestSubmit） */
+  // 提交互斥：1.2 秒内不重复提交（连点登录会让滑块弹窗被反复顶掉）
+  let submitAt = 0
+
+  /**
+   * 触发提交。只在「点到的按钮不在该表单内」（= 点击本身不可能提交表单）时
+   * 才补一次 requestSubmit；否则会把已经发出的提交再提一次，
+   * 典型后果就是滑块弹窗刚出现又被第二次提交顶掉，永远拖不完。
+   */
   function submitForm(btn, pwd) {
+    if (!btn) return
+    const now = Date.now()
+    if (now - submitAt < 1200) return
+    submitAt = now
+
+    let form = null
+    try {
+      form = (pwd && pwd.closest('form')) || btn.form || null
+    } catch {
+      form = null
+    }
+    const insideForm = !!(form && form.contains && form.contains(btn))
     try {
       btn.click()
     } catch {
       /* 忽略 */
     }
-    // 有些站点按钮是装饰性的，真正提交挂在 form 上
-    setTimeout(() => {
-      const form = pwd && pwd.closest('form')
-      if (form && typeof form.requestSubmit === 'function') {
-        // 仅当点击后看起来没反应（表单还在、密码框仍有值）时才补
+    if (!insideForm && form && typeof form.requestSubmit === 'function') {
+      window.setTimeout(() => {
         try {
           form.requestSubmit()
         } catch {
           /* 忽略 */
         }
-      }
-    }, 600)
+      }, 400)
+    }
   }
 
   // （原居中多账号弹层已删除：多账号统一走字段锚定下拉 openAnchor）
@@ -554,37 +795,102 @@
 
   // 自动尝试只做一次；popup 的「填充当前页」强制重试
   let autoTried = false
+  // 失败重试预算：页面结构特殊（写不进去）时不无限重试
+  let autoAttempts = 0
 
-  // TOTP 填充状态（供验证码框再次聚焦时过期重填）
-  let totpState = null // { el, accountId, at }
+  // ---------- TOTP 保鲜 ----------
+  // 动态码只有 30 秒寿命，而「选账号 → 等滑块 → 手动拖动 → 提交」很容易跨周期。
+  // 四条规则：
+  //   ① 取码时剩余不足 3 秒 → 等它滚到下一个周期再取（宁可多等几秒，不填废码）
+  //   ② 填完起一个看护定时器：到周期末，只有「字段里还是我们填的那个码」才换新码；
+  //      用户手动改过就彻底停手
+  //   ③ 提交前剩余不足 4 秒 → 先换码再提交
+  //   ④ 两步登录：验证码框晚出现时，用刚填过的账号补填（lastAccount）
+  const TOTP_MIN_FILL = 3
+  const TOTP_MIN_SUBMIT = 4
+  const LAST_ACCOUNT_TTL = 5 * 60_000
 
-  /** 把账号填进当前表单字段（账号名/密码/TOTP），返回已填充项列表 */
-  async function fillAccount(f, acc) {
+  let totpState = null // { el, accountId, code, expiresAt, timer }
+  let lastAccount = null // { id, title, at }
+
+  function clearTotpWatch() {
+    if (totpState && totpState.timer) window.clearTimeout(totpState.timer)
+    totpState = null
+  }
+
+  /** 取一个「还够用」的码：剩余太短就先等下个周期 */
+  async function fetchFreshTotp(accountId, minRemain) {
+    const r = await send({ type: 'totp', account_id: accountId })
+    if (!r.ok || !r.code) return null
+    let remaining = typeof r.remaining === 'number' ? r.remaining : 30
+    if (remaining >= minRemain) return { code: r.code, remaining }
+    await new Promise((res) => window.setTimeout(res, (remaining + 1) * 1000))
+    const again = await send({ type: 'totp', account_id: accountId })
+    if (!again.ok || !again.code) return null
+    remaining = typeof again.remaining === 'number' ? again.remaining : 30
+    return { code: again.code, remaining }
+  }
+
+  function watchTotpExpiry(el, accountId, code, remaining) {
+    clearTotpWatch()
+    const st = { el, accountId, code, expiresAt: Date.now() + remaining * 1000, timer: 0 }
+    totpState = st
+    st.timer = window.setTimeout(async () => {
+      if (totpState === st) totpState = null
+      // 字段被移除，或用户自己改了码 → 不再插手
+      if (!document.contains(el) || el.value !== code) return
+      const got = await fetchFreshTotp(accountId, TOTP_MIN_FILL)
+      if (got && setValue(el, got.code)) watchTotpExpiry(el, accountId, got.code, got.remaining)
+    }, Math.max(1, remaining) * 1000 + 800)
+  }
+
+  /** 取码并填入 el；opts.silent=true 时不弹提示（自动续填用） */
+  async function fillTotp(el, accountId, opts) {
+    if (!el || !document.contains(el)) return false
+    const got = await fetchFreshTotp(accountId, TOTP_MIN_FILL)
+    if (!got || !setValue(el, got.code)) return false
+    watchTotpExpiry(el, accountId, got.code, got.remaining)
+    if (!(opts && opts.silent)) toast(`已填入验证码（${got.remaining} 秒内有效）`)
+    return true
+  }
+
+  /** 提交前确认码还新鲜：快过期就先换一个新码 */
+  async function ensureFreshTotp() {
+    if (!totpState) return
+    if ((totpState.expiresAt - Date.now()) / 1000 > TOTP_MIN_SUBMIT) return
+    await fillTotp(totpState.el, totpState.accountId, { silent: true })
+  }
+
+  /**
+   * 把账号填进当前表单字段（账号名 / 密码 / TOTP），返回真正写进去的项。
+   * overwrite=false 时不覆盖用户已经填好的字段（自动流程用）；
+   * 用户在账号下拉里主动选了账号 = 明确意图，用 overwrite=true 整体覆盖。
+   */
+  async function fillAccount(f, acc, overwrite) {
     const filled = []
-    if (f.user && acc.username) {
-      setValue(f.user, acc.username)
-      filled.push('账号')
+    if (f.user && acc.username && (overwrite || !f.user.value)) {
+      if (setValue(f.user, acc.username)) filled.push('账号')
     }
-    if (f.pwd && acc.password) {
-      setValue(f.pwd, acc.password)
-      filled.push('密码')
+    if (f.pwd && acc.password && (overwrite || !f.pwd.value)) {
+      if (setValue(f.pwd, acc.password)) filled.push('密码')
     }
-    if (f.code) {
-      const r = await send({ type: 'totp', account_id: acc.id })
-      if (r.ok && r.code) {
-        setValue(f.code, r.code)
-        filled.push('验证码')
-        totpState = { el: f.code, accountId: acc.id, at: Date.now() }
-      }
+    // 记住这次填的账号：两步登录的验证码页要靠它补填
+    lastAccount = { id: acc.id, title: acc.title, at: Date.now() }
+    if (f.code && (overwrite || !f.code.value)) {
+      if (await fillTotp(f.code, acc.id, { silent: true })) filled.push('验证码')
     }
     return filled
   }
 
   async function tryFill(force) {
     if (autoTried && !force) return
+    if (!force && autoAttempts >= 4) return
     const f = classifyInputs()
     if (!f.pwd && !f.user && !f.code) return
-    if (f.pwd && f.pwd.value && !force) return
+    // 账号 + 密码都已有值 = 用户/页面已经填过，不再插手（手动触发不受限）
+    const userReady = !f.user || !!f.user.value
+    const pwdReady = !f.pwd || !!f.pwd.value
+    if (userReady && pwdReady && !force) return
     if (!force && (await getSiteRule()) === 'never-fill') return
     // 已登录页面：自动填充一律退让（手动「填充当前页」不受影响）
     if (!force && looksLoggedIn()) return
@@ -607,9 +913,13 @@
     }
     const list = (res.accounts || []).filter((a) => a.username || a.password)
     if (!list.length) {
-      if (force) toast('Scrinova 里没有匹配本站点的账号（检查账号地址的主机名）', 'warn')
+      if (force) toast('Scrinova 里没有匹配本站点的账号（检查账号地址是否填了该站点）', 'warn')
       return
     }
+
+    // 挑战先认出来：出现滑块/图形码的页面绝不自动提交
+    const challenge = detectChallenge()
+    if (challenge) noteChallenge()
 
     if (list.length > 1) {
       // 多账号：不再弹居中弹层，直接把账号下拉锚定在账号框/密码框下方
@@ -623,33 +933,47 @@
     }
     const acc = list[0]
 
-    const hasCaptcha = !!detectCaptcha()
-    const filled = await fillAccount(f, acc)
+    const filled = await fillAccount(f, acc, force)
+    if (!filled.length) {
+      // 字段在但一个都没写进去：放开闸门等页面再变化时重试（有次数上限）
+      autoTried = false
+      autoAttempts++
+      if (force) toast('未找到可填充的字段（页面结构可能较特殊）', 'warn')
+      return
+    }
 
-    const summary = filled.length
-      ? `已填充 ${acc.title}：${filled.join(' / ')}`
-      : '未找到可填充的字段（页面结构可能较特殊）'
+    const summary = `已填充 ${acc.title}${acc.match === 'domain' ? '（同主域匹配）' : ''}：${filled.join(' / ')}`
     const btn = findSubmit(f.pwd)
 
-    // 有图形验证码：绝不自动提交，交给用户输完再点
-    if (filled.length && hasCaptcha) {
-      toast(`${summary}；检测到图形验证码，请输入后点登录`, 'warn')
+    // 有验证码 / 滑块（或本页刚出现过）：填完就交还用户，不点登录
+    if (challenge || challengeRecent()) {
+      toast(`${summary}；检测到验证码/滑块，请手动完成验证后登录`, 'warn')
       return
     }
     // 有登录按钮：按设置自动提交，或给一个可点的「登录」按钮
-    if (filled.length && btn) {
+    if (btn) {
       const auto = await getSetting('autoSubmit', true)
       if (auto) {
+        // 自动提交闸门：同一站点 90 秒内最多自动提交 2 次（跨页面重载生效），
+        // 避免「提交 → 弹滑块 → 页面重渲染 → 再提交」的死循环。
+        // 手动「填充当前页」= 用户明确要求，不受预算限制
+        if (!force && submitBudgetLeft() <= 0) {
+          toast(`${summary}，已自动提交过，请手动完成登录`, 'warn')
+          return
+        }
+        noteSubmit()
         toast(`${summary}，正在登录…`)
-        setTimeout(() => submitForm(btn, f.pwd), 250)
+        window.setTimeout(async () => {
+          await ensureFreshTotp()
+          submitForm(btn, f.pwd)
+        }, 250)
+        watchChallengeAfterSubmit()
       } else {
         toast(summary, 'ok', { label: '登录', onClick: () => submitForm(btn, f.pwd) })
       }
       return
     }
-    if (filled.length || force) {
-      toast(summary, filled.length ? undefined : 'warn')
-    }
+    toast(summary)
   }
 
   // ---------- 保存 / 更新检测 ----------
@@ -695,7 +1019,7 @@
             return
           }
           if (!yes) return
-          const r = await send({ type: 'update', account_id: match.id, password, username })
+          const r = await send({ type: 'update', account_id: match.id, password, username, url: location.href })
           toast(r.ok ? '已更新 Scrinova 中的密码（旧密码保留在历史中）' : '更新失败：' + (r.error || ''), r.ok ? undefined : 'error')
           return
         }
@@ -708,7 +1032,7 @@
         }
         if (!picked) return
         if (picked.password === password) return
-        const r = await send({ type: 'update', account_id: picked.id, password, username })
+        const r = await send({ type: 'update', account_id: picked.id, password, username, url: location.href })
         toast(r.ok ? `已更新「${picked.title}」的密码（旧密码保留在历史中）` : '更新失败：' + (r.error || ''), r.ok ? undefined : 'error')
         return
       }
@@ -725,7 +1049,7 @@
         url: location.origin + location.pathname,
         username,
         password,
-        title: location.hostname,
+        title: location.host,
       })
       toast(r.ok ? '已保存到 Scrinova' : '保存失败：' + (r.error || ''), r.ok ? undefined : 'error')
     } finally {
@@ -893,22 +1217,30 @@
    */
   async function fillFromAnchor(acc) {
     const f = classifyInputs()
-    const filled = await fillAccount(f, acc)
+    const filled = await fillAccount(f, acc, true)
     if (!filled.length) {
       toast('未找到可填充的字段（页面结构可能较特殊）', 'warn')
       return
     }
     const summary = `已填充 ${acc.title}：${filled.join(' / ')}`
     const btn = findSubmit(f.pwd)
-    if (detectCaptcha()) {
-      toast(`${summary}；检测到图形验证码，请输入后点登录`, 'warn')
+    // 用户手动选了账号，但页面有滑块/图形码时仍然不代点登录
+    const challenge = detectChallenge()
+    if (challenge) noteChallenge()
+    if (challenge || challengeRecent()) {
+      toast(`${summary}；检测到验证码/滑块，请手动完成验证后登录`, 'warn')
       return
     }
     if (btn) {
       const auto = await getSetting('autoSubmit', true)
       if (auto) {
+        noteSubmit() // 计入闸门：避免随后自动流程再补一刀
         toast(`${summary}，正在登录…`)
-        setTimeout(() => submitForm(btn, f.pwd), 250)
+        window.setTimeout(async () => {
+          await ensureFreshTotp()
+          submitForm(btn, f.pwd)
+        }, 250)
+        watchChallengeAfterSubmit()
       } else {
         toast(summary, 'ok', { label: '登录', onClick: () => submitForm(btn, f.pwd) })
       }
@@ -927,16 +1259,6 @@
     openAnchor(list, field)
   }
 
-  /** 聚焦验证码框且距上次填充超过 20 秒（30 秒码留足余量）→ 取当前码回填 */
-  async function refreshTotp() {
-    if (!totpState) return
-    const r = await send({ type: 'totp', account_id: totpState.accountId })
-    if (r.ok && r.code) {
-      setValue(totpState.el, r.code)
-      totpState.at = Date.now()
-      toast('验证码已刷新')
-    }
-  }
 
   // 聚焦登录相关字段 → 弹锚定下拉（字段已填过/黑名单/其他弹层打开时不弹）
   document.addEventListener(
@@ -951,11 +1273,21 @@
       const f = classifyInputs()
       if (el !== f.user && el !== f.pwd && el !== f.code) return
 
-      // TOTP 过期重填路径
-      if (el === f.code && totpState && totpState.el === el) {
-        if (Date.now() - totpState.at > 20000) refreshTotp()
+      // 验证码框：先处理动态码（滑块弹窗在屏时也要续码，否则拖完就过期了）
+      if (el === f.code) {
+        if (totpState && totpState.el === el) {
+          if (Date.now() >= totpState.expiresAt - 1000) void fillTotp(el, totpState.accountId, {})
+          return
+        }
+        // 两步登录 / 重渲染后新出现的验证码框：用刚填过的账号补一刀
+        if (!el.value && lastAccount && Date.now() - lastAccount.at < LAST_ACCOUNT_TTL) {
+          void fillTotp(el, lastAccount.id, {})
+        }
         return
       }
+
+      // 页面上已有验证码/滑块弹窗：别在它上面再盖一层账号下拉，先把验证交给用户
+      if (challengeVisible()) return
 
       // 已登录页面 / 非登录输入（无密码框且不像登录场景）：聚焦时不弹账号下拉
       if (looksLoggedIn()) return
@@ -979,11 +1311,22 @@
   )
 
   // 初次 + SPA 变化（内部有「只自动尝试一次」的闸门）
-  setTimeout(() => tryFill(false), 800)
+  setTimeout(() => tryFill(false), 600)
+  // 登录框经常是异步渲染 / 动画淡入的：启动后 12 秒内多探几次，之后交给 MutationObserver
+  let bootTries = 0
+  const bootTimer = window.setInterval(() => {
+    bootTries++
+    if (bootTries > 6 || autoTried) {
+      window.clearInterval(bootTimer)
+      return
+    }
+    tryFill(false)
+  }, 2000)
   let debounce = 0
   const mo = new MutationObserver(() => {
+    if (autoTried) return
     window.clearTimeout(debounce)
-    debounce = window.setTimeout(() => tryFill(false), 1000)
+    debounce = window.setTimeout(() => tryFill(false), 800)
   })
   mo.observe(document.documentElement, { childList: true, subtree: true })
 

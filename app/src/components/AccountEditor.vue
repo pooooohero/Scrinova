@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import {
   parseOtpauth,
   passwordStrength,
   generatePassword,
+  tagColor,
   type CustomField,
   type AccountFull,
   type NamedUrl,
   type TotpParams,
 } from '../api'
-import { actions, store } from '../store'
+import { actions, allTags, store } from '../store'
 import Icon from './Icon.vue'
 
 const state = store.accountEditor!
@@ -52,6 +53,101 @@ const totpPreview = computed(() => {
   const p = parsedTotp.value
   return p ? `${p.algorithm} · ${p.period}s · ${p.digits} 位` : '无法解析的密钥或 URI'
 })
+
+// ---------- 标签：当前已选 chips + 可复用已有标签 ----------
+
+const tagList = computed(() =>
+  tagsText.value
+    .split(/[,，]/)
+    .map((t) => t.trim())
+    .filter(Boolean),
+)
+
+/** 已有标签里还没被选中的（按使用频率排序，最多 6 个常驻快捷入口） */
+const tagSuggestions = computed(() => {
+  const own = new Set(tagList.value)
+  return allTags.value
+    .map((t) => t.name)
+    .filter((n) => !own.has(n))
+    .slice(0, 6)
+})
+
+// ---------- 聚焦联想：打字即时过滤，↑↓ 选择，Enter/点击加入 ----------
+
+const tagInput = ref<HTMLInputElement | null>(null)
+const tagOpen = ref(false)
+const tagIdx = ref(-1)
+
+/** 输入框里最后一个逗号之后的片段（用户正在打的词） */
+const tagTyping = computed(() => {
+  const parts = tagsText.value.split(/[,，]/)
+  return (parts[parts.length - 1] ?? '').trim()
+})
+
+const tagMatches = computed(() => {
+  const q = tagTyping.value.toLowerCase()
+  const own = new Set(tagList.value)
+  return allTags.value
+    .map((t) => t.name)
+    .filter((n) => !own.has(n) && (!q || n.toLowerCase().includes(q)))
+    .slice(0, 8)
+})
+
+/** 加入标签：替换正在输入的片段，去掉重复，收尾不留逗号 */
+function addTag(name: string) {
+  const raw = tagsText.value.split(/[,，]/)
+  const last = (raw[raw.length - 1] ?? '').trim()
+  const kept = (last ? raw.slice(0, -1) : raw)
+    .map((t) => t.trim())
+    .filter(Boolean)
+  tagsText.value = [...new Set([...kept, name])].join(', ')
+  tagIdx.value = -1
+  tagOpen.value = false
+  void nextTick(() => tagInput.value?.focus())
+}
+
+function removeTag(i: number) {
+  const list = [...tagList.value]
+  list.splice(i, 1)
+  tagsText.value = list.join(', ')
+}
+
+function onTagKey(e: KeyboardEvent) {
+  if (e.isComposing) return
+  const open = tagOpen.value && tagMatches.value.length > 0
+  if (e.key === 'ArrowDown' && open) {
+    e.preventDefault()
+    tagIdx.value = (tagIdx.value + 1) % tagMatches.value.length
+  } else if (e.key === 'ArrowUp' && open) {
+    e.preventDefault()
+    tagIdx.value = tagIdx.value <= 0 ? tagMatches.value.length - 1 : tagIdx.value - 1
+  } else if (e.key === 'Enter' && open && tagIdx.value >= 0) {
+    e.preventDefault()
+    addTag(tagMatches.value[tagIdx.value])
+  } else if (e.key === 'Escape' && tagOpen.value) {
+    e.preventDefault()
+    tagOpen.value = false
+    tagIdx.value = -1
+  }
+}
+
+function onTagFocus() {
+  tagOpen.value = true
+}
+
+/** 打字/点击也打开联想：Esc 收起后继续输入能自然唤回，且不依赖 focus 事件 */
+function onTagInput() {
+  tagOpen.value = true
+  tagIdx.value = -1
+}
+
+function onTagBlur() {
+  // 延迟收起：让联想项的点击先落地
+  window.setTimeout(() => {
+    tagOpen.value = false
+    tagIdx.value = -1
+  }, 120)
+}
 
 function regenerate() {
   form.password = generatePassword(gen.length, gen)
@@ -261,10 +357,66 @@ function close() {
           </div>
         </transition>
 
-        <!-- 标签：所有账号通用（分类、环境、用途均可） -->
+        <!-- 标签：输入即联想已有标签；下方常驻 6 个常用标签做快捷入口 -->
         <div class="field">
           <label class="field__label">标签</label>
-          <input v-model="tagsText" class="field__input" placeholder="逗号分隔，如：工作, 金融, 测试环境" />
+          <div class="tag-field">
+            <input
+              ref="tagInput"
+              v-model="tagsText"
+              class="field__input"
+              placeholder="逗号分隔，如：工作, 金融；输入时可选已有标签"
+              spellcheck="false"
+              @focus="onTagFocus"
+              @click="onTagFocus"
+              @input="onTagInput"
+              @blur="onTagBlur"
+              @keydown="onTagKey"
+            />
+            <div class="tag-panel" v-if="tagOpen && tagMatches.length">
+              <button
+                type="button"
+                class="tag-panel__item"
+                :class="{ 'is-active': i === tagIdx }"
+                v-for="(t, i) in tagMatches"
+                :key="`hit-${t}`"
+                :style="{ '--tag-c': tagColor(t) }"
+                @mousedown.prevent
+                @mouseenter="tagIdx = i"
+                @click="addTag(t)"
+              >
+                <span class="tag"><span class="tag__name">{{ t }}</span></span>
+              </button>
+            </div>
+          </div>
+          <div class="tag-chips" v-if="tagList.length">
+            <button
+              type="button"
+              class="tag tag--box tag-chip"
+              v-for="(t, i) in tagList"
+              :key="`own-${t}`"
+              :style="{ '--tag-c': tagColor(t) }"
+              :title="`移除标签 ${t}`"
+              @click="removeTag(i)"
+            >
+              <span class="tag__name">{{ t }}</span>
+              <Icon name="x" :size="9" />
+            </button>
+          </div>
+          <div class="tag-sugs" v-if="tagSuggestions.length">
+            <span class="tag-sugs__label">已有</span>
+            <button
+              type="button"
+              class="tag tag--add"
+              v-for="t in tagSuggestions"
+              :key="`sug-${t}`"
+              :style="{ '--tag-c': tagColor(t) }"
+              :title="`添加标签 ${t}`"
+              @click="addTag(t)"
+            >
+              <span class="tag__name">{{ t }}</span>
+            </button>
+          </div>
         </div>
 
         <div class="field">
@@ -544,6 +696,75 @@ export default {
 
 .check-row input {
   accent-color: var(--accent);
+}
+
+/* 标签：输入联想面板 + 已选小块 + 常驻快捷入口（形态由全局 .tag 统一） */
+.tag-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.tag-field .field__input {
+  width: 100%;
+}
+
+.tag-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 70;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--hairline);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 208px;
+  overflow-y: auto;
+}
+
+.tag-panel__item {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.tag-panel__item.is-active {
+  background: var(--accent-tint);
+}
+
+.tag-chips,
+.tag-sugs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tag-chips {
+  margin-top: 2px;
+}
+
+.tag-chip svg {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.tag-chip:hover svg {
+  opacity: 0.6;
+}
+
+.tag-sugs__label {
+  font-size: 11px;
+  color: var(--label-3);
 }
 
 .form-error {

@@ -31,8 +31,8 @@ async function pickSavePath() {
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
   const path = await save({
     title: '导出保险库备份',
-    defaultPath: `scrinova-backup-${stamp}.knest`,
-    filters: [{ name: 'Scrinova 备份', extensions: ['knest'] }],
+    defaultPath: `scrinova-backup-${stamp}.svault`,
+    filters: [{ name: 'Scrinova 备份', extensions: ['svault'] }],
   })
   if (path) filePath.value = path
 }
@@ -43,7 +43,8 @@ async function pickOpenPath() {
     multiple: false,
     filters: isBrowser.value
       ? [{ name: 'CSV 文件', extensions: ['csv'] }]
-      : [{ name: 'Scrinova 备份', extensions: ['knest', 'json'] }],
+      : // knest 是旧版备份后缀，保留只为兼容老文件
+        [{ name: 'Scrinova 备份', extensions: ['svault', 'knest', 'json'] }],
   })
   if (typeof path === 'string') filePath.value = path
 }
@@ -115,7 +116,7 @@ async function submit() {
         <div class="notice" v-else-if="isExport">
           <Icon name="shield" :size="14" />
           <div class="notice__body">
-            <p>备份为加密的完整保险库（.knest），可整机迁移。</p>
+            <p>备份为加密的完整保险库（.svault），可整机迁移。</p>
             <label class="notice__check">
               <input type="checkbox" v-model="includeSecrets" />
               包含私密保险库（机密条目一并导出，同一密文格式）

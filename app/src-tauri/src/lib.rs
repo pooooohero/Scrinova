@@ -148,6 +148,39 @@ fn trim_working_set_tree<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {
 #[cfg(not(windows))]
 fn trim_working_set_tree<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {}
 
+/// 后台工作集修剪循环：隐藏到托盘后每隔 90 秒修剪一次，直到窗口重新可见。
+///
+/// 为什么需要它：隐藏后 WebView2 即便挂起，Chromium 的合成器 / 缓存仍会缓慢
+/// 触碰新页面，工作集只涨不落（任务管理器里就是「后台一直涨」）。
+/// 定期 EmptyWorkingSet 把冷页挤到待命列表，占用回落到低位，页面仍在内存池里、
+/// 展开时照旧秒开。只允许一个循环实例。
+#[cfg(windows)]
+static TRIM_LOOP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+fn spawn_background_trimmer<R: tauri::Runtime + 'static>(app: tauri::AppHandle<R>) {
+    if TRIM_LOOP_ACTIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(90));
+            let visible = app
+                .get_webview_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(true);
+            if visible {
+                break;
+            }
+            trim_working_set_tree(&app);
+        }
+        TRIM_LOOP_ACTIVE.store(false, Ordering::SeqCst);
+    });
+}
+
+#[cfg(not(windows))]
+fn spawn_background_trimmer<R: tauri::Runtime + 'static>(_app: tauri::AppHandle<R>) {}
+
 // ---------- 单实例守护 ----------
 
 /// 单实例守护（仅 Windows）：启动时创建命名互斥体，已存在则说明有实例在运行，
@@ -304,6 +337,8 @@ fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let _ = win.unminimize();
         let _ = win.set_focus();
     }
+    // 通知前端恢复轮询（验证码倒计时 / 锁屏倒计时等）
+    let _ = app.emit("app-shown", ());
 }
 
 /// 按配置注册全局呼出快捷键（呼出 = 显示主窗 + 通知前端聚焦搜索）；空串 = 禁用。
@@ -433,6 +468,9 @@ pub fn run() {
                 api.prevent_close();
                 let _ = window.hide();
                 let app = window.app_handle().clone();
+                // 先通知前端停掉所有轮询（验证码倒计时 / TOTP IPC 等），再挂起 WebView2。
+                // 顺序很重要：挂起后 JS 不再执行，事件只能等下次唤醒才被处理。
+                let _ = app.emit("app-hidden", ());
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(800));
                     let visible = app
@@ -444,6 +482,8 @@ pub fn run() {
                         // 再等 Chromium 自己释放 renderer/GPU，然后修剪 browser 主进程工作集
                         std::thread::sleep(std::time::Duration::from_millis(2500));
                         trim_working_set_tree(&app);
+                        // 之后每 90 秒修剪一次，压住「后台只涨不落」的工作集
+                        spawn_background_trimmer(app);
                     }
                 });
             }
@@ -461,6 +501,9 @@ pub fn run() {
             commands::purge_account,
             commands::clone_account,
             commands::reorder_accounts,
+            commands::rename_tag,
+            commands::delete_tag,
+            commands::rename_app,
             commands::list_trash,
             commands::empty_trash,
             commands::verify_master_password,

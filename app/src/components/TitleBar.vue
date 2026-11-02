@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { store } from '../store'
+import { api } from '../api'
+import { actions, store } from '../store'
+import { openContextMenu } from '../ctxmenu'
 import Icon from './Icon.vue'
 import Logo from './Logo.vue'
 
@@ -10,8 +12,46 @@ const win = getCurrentWindow()
 const now = ref(Date.now())
 let timer: number | undefined
 
+// ---------- 标题栏空白处右键：应用级操作 ----------
+
+async function checkUpdate() {
+  try {
+    const info = await api.checkUpdate()
+    if (info.available) actions.toast(`发现新版本 ${info.latest ?? ''}`.trim())
+    else actions.toast(info.note || '已是最新版本')
+  } catch (e) {
+    actions.toast(typeof e === 'string' ? e : '检查更新失败')
+  }
+}
+
+function blankMenu(e: MouseEvent) {
+  openContextMenu(e, [
+    {
+      label: '锁定保险库',
+      icon: 'lock',
+      disabled: store.phase !== 'ready',
+      onClick: () => actions.lock().catch(() => undefined),
+    },
+    { divider: true },
+    { label: '打开设置', icon: 'settings', onClick: () => { store.settingsOpen = true } },
+    { label: '检查更新', icon: 'refresh', onClick: () => checkUpdate() },
+    {
+      label: '关于 Scrinova',
+      icon: 'info',
+      onClick: () => {
+        store.settingsPane = 'about'
+        store.settingsOpen = true
+      },
+    },
+  ])
+}
+
 onMounted(() => {
-  timer = window.setInterval(() => (now.value = Date.now()), 1000)
+  // 隐藏到托盘后没必要每秒刷新倒计时（后端会先发 app-hidden 再挂起 WebView）
+  timer = window.setInterval(() => {
+    if (store.windowHidden) return
+    now.value = Date.now()
+  }, 1000)
 })
 onBeforeUnmount(() => window.clearInterval(timer))
 
@@ -28,7 +68,7 @@ const lockCountdown = computed(() => {
 </script>
 
 <template>
-  <header class="titlebar" data-tauri-drag-region>
+  <header class="titlebar" data-tauri-drag-region @contextmenu.self.prevent="blankMenu($event)">
     <div class="titlebar__title" data-tauri-drag-region>
       <span class="titlebar__logo" data-tauri-drag-region>
         <Logo :size="20" />

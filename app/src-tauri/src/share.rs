@@ -253,14 +253,25 @@ mod tests {
         }).collect();
         let opened = open(&draft.payload, &chunked).unwrap();
         assert_eq!(opened.content.password, "s3cret!");
-        assert_eq!(opened.content.url, "https://github.com");
+        assert_eq!(
+            opened.content.urls.first().map(|u| u.url.as_str()),
+            Some("https://github.com")
+        );
         assert_eq!(opened.title_hint.as_deref(), Some("GitHub"));
         assert_eq!(opened.expires_hint.as_deref(), Some("2026-10-27"));
     }
 
     #[test]
     fn empty_selection_rejected() {
-        let opts = ShareOptions { title: true, url: false, username: false, password: false, totp: false, note: false };
+        // 一个字段都不选（url/username/password/totp/tags/note 全 false）→ 应拒绝
+        let opts = ShareOptions {
+            url: false,
+            username: false,
+            password: false,
+            totp: false,
+            tags: false,
+            note: false,
+        };
         assert!(create(&sample(), &opts, None).is_err());
     }
 }

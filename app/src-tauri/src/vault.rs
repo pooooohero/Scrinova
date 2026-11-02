@@ -1083,6 +1083,100 @@ impl Vault {
         items.into_iter().next().ok_or_else(|| "保存后读取账号失败".to_string())
     }
 
+    // ---------- 批量改名（侧栏右键：重命名应用 / 标签）----------
+    //
+    // 只更新对应的密文列，**不动 updated_at**：改标签/应用名不该让「密码长期未修改」
+    // 安全评分被重置。标签与应用名都在 list_accounts 里已解密，无需逐条 get_account。
+
+    /// 把所有账号里的标签 old 改为 new（保序、去重）；返回受影响账号数
+    pub fn rename_tag(&self, old: &str, new: &str) -> Result<usize, String> {
+        let old = old.trim();
+        let new = new.trim();
+        if old.is_empty() || new.is_empty() {
+            return Err("标签名不能为空".into());
+        }
+        if old == new {
+            return Ok(0);
+        }
+        let mut n = 0usize;
+        for it in self.list_accounts()? {
+            if !it.tags.iter().any(|t| t == old) {
+                continue;
+            }
+            let mut tags: Vec<String> = Vec::with_capacity(it.tags.len());
+            for t in &it.tags {
+                let v = if t == old { new.to_string() } else { t.clone() };
+                if !tags.contains(&v) {
+                    tags.push(v);
+                }
+            }
+            let enc = self.seal_json(&tags)?;
+            self.conn
+                .execute(
+                    "UPDATE accounts SET tags_enc = ?1 WHERE id = ?2 AND is_deleted = 0",
+                    params![enc, it.id],
+                )
+                .map_err(|e| e.to_string())?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// 从所有账号移除该标签；返回受影响账号数
+    pub fn delete_tag(&self, tag: &str) -> Result<usize, String> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err("标签名不能为空".into());
+        }
+        let mut n = 0usize;
+        for it in self.list_accounts()? {
+            if !it.tags.iter().any(|t| t == tag) {
+                continue;
+            }
+            let tags: Vec<String> = it.tags.iter().filter(|t| *t != tag).cloned().collect();
+            let enc = self.seal_json(&tags)?;
+            self.conn
+                .execute(
+                    "UPDATE accounts SET tags_enc = ?1 WHERE id = ?2 AND is_deleted = 0",
+                    params![enc, it.id],
+                )
+                .map_err(|e| e.to_string())?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// 批量重命名应用（= 改该应用下所有账号的标题）；返回受影响账号数
+    pub fn rename_app(&self, from: &str, to: &str) -> Result<usize, String> {
+        let to = to.trim();
+        if to.is_empty() {
+            return Err("应用名称不能为空".into());
+        }
+        let from = from.trim();
+        if from == to {
+            return Ok(0);
+        }
+        // 侧栏把空标题显示为「未命名」，这里也要能对上
+        let match_empty = from == "未命名";
+        let enc = self.seal_str(to)?;
+        let mut n = 0usize;
+        for it in self.list_accounts()? {
+            let cur = it.title.trim();
+            let hit = if match_empty { cur.is_empty() } else { cur == from };
+            if !hit {
+                continue;
+            }
+            self.conn
+                .execute(
+                    "UPDATE accounts SET title_enc = ?1 WHERE id = ?2 AND is_deleted = 0",
+                    params![enc, it.id],
+                )
+                .map_err(|e| e.to_string())?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
     pub fn delete_account(&self, id: &str) -> Result<(), String> {
         let n = self
             .conn

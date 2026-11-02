@@ -3,14 +3,15 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { api, normalizeUrl, tagColor, type AccountListItem } from '../api'
 import { actions, store, visibleAccounts } from '../store'
+import { closeContextMenu, openContextMenu, refreshContextMenu, type CtxItem } from '../ctxmenu'
 import Favicon from './Favicon.vue'
 import Icon from './Icon.vue'
 import Logo from './Logo.vue'
 
-const menuFor = ref<string | null>(null)
-const confirmDelete = ref<string | null>(null)
-let confirmTimer = 0
+// 行操作全部收进右键菜单（不再有 hover 悬浮按钮）
 let fillTimer = 0
+let confirmDeleteId: string | null = null
+let confirmTimer = 0
 
 const scopeTitle = computed(() => {
   if (store.view === 'app' && store.selectedApp) return store.selectedApp
@@ -63,31 +64,23 @@ function rowSub(item: AccountListItem): string {
 
 function newAccount() {
   // 在「全部项目」下新增：应用名留空由用户填写；
-  // 在某个应用下新增：默认沿用该应用名（同一应用的多个账号）
-  const presetTitle = isAppScope.value ? (store.selectedApp ?? '') : ''
-  store.accountEditor = {
-    mode: 'new',
-    account: {
-      id: null,
-      title: presetTitle,
-      username: '',
-      password: '',
-      urls: [],
-      totp: null,
-      notes: '',
-      custom_fields: [],
-      tags: store.view === 'tag' && store.selectedTag ? [store.selectedTag] : [],
-      dev: false,
-      favorite: false,
-      clone_src: null,
-      pw_history: [],
-      updated_at: null,
-    },
-  }
+  // 在某个应用下新增：默认沿用该应用名（同一应用的多个账号）；
+  // 在某个标签下新增：默认带上该标签
+  actions.newAccount({
+    app: isAppScope.value ? (store.selectedApp ?? '') : undefined,
+    tag: store.view === 'tag' && store.selectedTag ? store.selectedTag : undefined,
+  })
+}
+
+/** 列表空白处右键（新建 / 导入分享） */
+function blankMenu(e: MouseEvent) {
+  openContextMenu(e, [
+    { label: '新建账号', icon: 'plus', onClick: () => newAccount() },
+    { label: '导入分享', icon: 'share', onClick: () => { store.shareImportOpen = true } },
+  ])
 }
 
 async function editAccount(item: AccountListItem) {
-  menuFor.value = null
   try {
     const full = await api.getAccount(item.id)
     store.accountEditor = { mode: 'edit', account: full }
@@ -97,7 +90,6 @@ async function editAccount(item: AccountListItem) {
 }
 
 async function clone(item: AccountListItem) {
-  menuFor.value = null
   try {
     await actions.cloneAccount(item.id)
   } catch (e) {
@@ -105,19 +97,112 @@ async function clone(item: AccountListItem) {
   }
 }
 
-function askDelete(item: AccountListItem) {
-  if (confirmDelete.value === item.id) {
-    window.clearTimeout(confirmTimer)
-    confirmDelete.value = null
-    menuFor.value = null
-    actions.deleteAccount(item.id).catch((e) =>
-      actions.toast(typeof e === 'string' ? e : '删除失败'),
-    )
-  } else {
-    confirmDelete.value = item.id
-    window.clearTimeout(confirmTimer)
-    confirmTimer = window.setTimeout(() => (confirmDelete.value = null), 2500)
+async function shareAccount(item: AccountListItem) {
+  try {
+    store.shareAccount = await api.getAccount(item.id)
+  } catch (e) {
+    actions.toast(typeof e === 'string' ? e : '读取账号失败')
   }
+}
+
+async function copyUsername(item: AccountListItem) {
+  await actions.copyPlain(item.username, '账号')
+}
+
+async function copyPassword(item: AccountListItem) {
+  try {
+    const full = await api.getAccount(item.id)
+    if (!full.password) {
+      actions.toast('该账号没有密码')
+      return
+    }
+    await actions.copySecret(full.password, '密码')
+  } catch (e) {
+    actions.toast(typeof e === 'string' ? e : '复制失败')
+  }
+}
+
+async function copyTotp(item: AccountListItem) {
+  try {
+    const r = await api.totpNow(item.id)
+    await actions.copyPlain(r.code, '验证码')
+  } catch (e) {
+    actions.toast(typeof e === 'string' ? e : '验证码不可用')
+  }
+}
+
+async function toggleFavorite(item: AccountListItem) {
+  try {
+    const full = await api.getAccount(item.id)
+    await actions.saveAccount({ ...full, favorite: !full.favorite })
+    if (store.detail?.id === item.id) await actions.refreshDetail()
+  } catch (e) {
+    actions.toast(typeof e === 'string' ? e : '操作失败')
+  }
+}
+
+/** 删除：右键菜单内两段式确认（第一次点变「确认删除？」，3 秒不点自动复位） */
+function askDelete(item: AccountListItem) {
+  if (confirmDeleteId === item.id) {
+    window.clearTimeout(confirmTimer)
+    confirmDeleteId = null
+    actions
+      .deleteAccount(item.id)
+      .catch((e) => actions.toast(typeof e === 'string' ? e : '删除失败'))
+    return
+  }
+  confirmDeleteId = item.id
+  window.clearTimeout(confirmTimer)
+  confirmTimer = window.setTimeout(() => {
+    confirmDeleteId = null
+    closeContextMenu()
+  }, 3000)
+  // 就地刷新成确认态，菜单不关、位置不动
+  refreshContextMenu(rowMenu(item))
+}
+
+/** 账号行右键菜单项（顺序：常用操作 → 编辑类 → 危险操作） */
+function rowMenu(item: AccountListItem): CtxItem[] {
+  const confirming = confirmDeleteId === item.id
+  const items: CtxItem[] = [
+    { label: '打开地址', icon: 'external', onClick: () => openFirst(item) },
+    {
+      label: '复制账号',
+      icon: 'copy',
+      disabled: !item.username,
+      onClick: () => copyUsername(item),
+    },
+    { label: '复制密码', icon: 'key', onClick: () => copyPassword(item) },
+  ]
+  if (item.totp_enabled) {
+    items.push({ label: '复制验证码', icon: 'clock', onClick: () => copyTotp(item) })
+  }
+  items.push(
+    { divider: true },
+    { label: '编辑账号', icon: 'pencil', onClick: () => editAccount(item) },
+    { label: '克隆账号', icon: 'layers', onClick: () => clone(item) },
+    { label: '分享账号', icon: 'share', onClick: () => shareAccount(item) },
+    {
+      label: item.favorite ? '取消收藏' : '收藏',
+      icon: 'star',
+      onClick: () => toggleFavorite(item),
+    },
+    { divider: true },
+    {
+      label: confirming ? '确认删除？进回收站' : '删除账号',
+      icon: 'trash',
+      danger: true,
+      onClick: () => askDelete(item),
+    },
+  )
+  return items
+}
+
+function openRowMenu(e: MouseEvent, item: AccountListItem) {
+  // 换了目标行 = 之前的确认态作废
+  window.clearTimeout(confirmTimer)
+  confirmDeleteId = null
+  openContextMenu(e, rowMenu(item))
 }
 
 // ---------- 拖拽手动排序 ----------
@@ -175,8 +260,7 @@ function onDragEnd() {
 }
 
 function onDocClick() {
-  menuFor.value = null
-  confirmDelete.value = null
+  confirmDeleteId = null
 }
 
 async function openFirst(item: AccountListItem) {
@@ -211,6 +295,10 @@ const nowSec = ref(Math.floor(Date.now() / 1000))
 let totpTimer = 0
 onMounted(() => {
   totpTimer = window.setInterval(() => {
+    // 没有任何 TOTP 账号时不必每秒重渲染整个列表；
+    // 隐藏到托盘后同样停摆（否则后台每秒一次全表 VDOM 重建，内存只涨不落）
+    if (store.windowHidden) return
+    if (!store.accounts.some((a) => a.totp_enabled)) return
     nowSec.value = Math.floor(Date.now() / 1000)
   }, 1000)
 })
@@ -224,7 +312,7 @@ function totpRemain(item: AccountListItem): number {
 
 <template>
   <div class="aclist">
-    <header class="aclist__header">
+    <header class="aclist__header" @contextmenu.self.prevent="blankMenu($event)">
       <h2 class="aclist__title t-page">{{ scopeTitle }}</h2>
       <span class="aclist__count t-sub" v-if="scopeSub">{{ scopeSub }}</span>
       <span class="aclist__count t-sub" v-else-if="visibleAccounts.length">
@@ -241,7 +329,12 @@ function totpRemain(item: AccountListItem): number {
       </div>
     </header>
 
-    <div class="aclist__scroll" v-if="visibleAccounts.length" @click.self="actions.closeDetail()">
+    <div
+      class="aclist__scroll"
+      v-if="visibleAccounts.length"
+      @click.self="actions.closeDetail()"
+      @contextmenu.self.prevent="blankMenu($event)"
+    >
       <template v-for="sec in sections" :key="scopeKey + sec.key">
         <div class="aclist__sec-head" v-if="sec.title">
           {{ sec.title }}
@@ -260,6 +353,7 @@ function totpRemain(item: AccountListItem): number {
             }"
             :draggable="canDrag"
             @click="onRowClick(item)"
+            @contextmenu.prevent="openRowMenu($event, item)"
             @dragstart="onDragStart($event, item)"
             @dragover="onDragOver($event, item)"
             @drop="onDrop($event, item)"
@@ -280,8 +374,15 @@ function totpRemain(item: AccountListItem): number {
           <span class="acct-row__sub">{{ rowSub(item) }}</span>
         </span>
         <span class="acct-row__badges">
-          <span class="tag-pill" v-for="t in item.tags.slice(0, 2)" :key="t" :style="{ '--tag-c': tagColor(t) }">{{ t }}</span>
-          <span class="tag-pill tag-pill--more" v-if="item.tags.length > 2">+{{ item.tags.length - 2 }}</span>
+          <span
+            class="tag"
+            v-for="t in item.tags.slice(0, 3)"
+            :key="t"
+            :style="{ '--tag-c': tagColor(t) }"
+          >
+            <span class="tag__name">{{ t }}</span>
+          </span>
+          <span class="tag-count" v-if="item.tags.length > 3">+{{ item.tags.length - 3 }}</span>
           <span
             class="totp-badge"
             v-if="item.totp_enabled"
@@ -290,38 +391,13 @@ function totpRemain(item: AccountListItem): number {
             <Icon name="clock" :size="10" /> {{ totpRemain(item) }}s
           </span>
         </span>
-        <span class="acct-row__ops" @click.stop>
-          <button class="icon-btn" title="打开地址" @click="openFirst(item)">
-            <Icon name="external" :size="13" />
-          </button>
-          <button class="icon-btn" title="更多" @click.stop="menuFor = menuFor === item.id ? null : item.id">
-            <Icon name="more" :size="14" />
-          </button>
-        </span>
-
-        <div class="acct-menu" v-if="menuFor === item.id" @click.stop>
-          <button class="acct-menu__item" @click="editAccount(item)">
-            <Icon name="pencil" :size="13" /> 编辑账号
-          </button>
-          <button class="acct-menu__item" @click="clone(item)">
-            <Icon name="copy" :size="13" /> 克隆账号
-          </button>
-          <button
-            class="acct-menu__item acct-menu__item--danger"
-            :class="{ confirm: confirmDelete === item.id }"
-            @click="askDelete(item)"
-          >
-            <Icon name="trash" :size="13" />
-            {{ confirmDelete === item.id ? '确认删除？进回收站' : '删除账号' }}
-          </button>
-        </div>
       </div>
         </TransitionGroup>
       </template>
 
     </div>
 
-    <div class="aclist__empty" v-else>
+    <div class="aclist__empty" v-else @contextmenu.self.prevent="blankMenu($event)">
       <div class="aclist__empty-icon">
         <Logo :size="56" />
       </div>
@@ -478,26 +554,16 @@ function totpRemain(item: AccountListItem): number {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: 40%;
+  gap: 9px;
+  max-width: 46%;
   overflow: hidden;
 }
 
-/* 颜色（--tag-c 内联传入）与胶囊形状由全局 .tag-pill 配方统一定义，
-   这里只管布局：尺寸、截断 */
-.tag-pill {
+/* 标签形态由全局 .tag 统一提供（3px 色条 + 灰字），这里只管行内尺寸 */
+.acct-row__badges .tag {
   flex: none;
-  font-size: 10.5px;
-  padding: 1px 8px;
-  max-width: 88px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tag-pill--more {
-  color: var(--label-3);
-  background: var(--badge-bg);
+  font-size: 11px;
+  max-width: 92px;
 }
 
 .totp-badge {
@@ -519,60 +585,7 @@ function totpRemain(item: AccountListItem): number {
   background: var(--danger-tint);
 }
 
-.acct-row__ops {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
-.acct-row:hover .acct-row__ops {
-  display: inline-flex;
-}
-
-.acct-menu {
-  position: absolute;
-  top: calc(100% - 4px);
-  right: 8px;
-  z-index: 50;
-  min-width: 200px;
-  padding: 5px;
-  border-radius: 12px;
-  background: var(--card-bg);
-  border: 1px solid var(--hairline);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
-  display: flex;
-  flex-direction: column;
-}
-
-.acct-menu__item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.acct-menu__item:hover {
-  background: var(--accent-tint);
-}
-
-.acct-menu__item--danger {
-  color: var(--danger);
-}
-
-.acct-menu__item--danger:hover {
-  background: var(--danger-tint);
-}
-
-.acct-menu__item--danger.confirm {
-  background: var(--danger);
-  color: #fff;
-}
-
+/* 行操作已全部收进右键菜单：行内不再有悬浮按钮 */
 .acct-add {
   display: inline-flex;
   align-items: center;

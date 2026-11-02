@@ -2,11 +2,119 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, tagColor, type BackupStatus } from '../api'
 import { actions, allApps, allTags, store } from '../store'
+import { openContextMenu, type CtxItem } from '../ctxmenu'
+import { openPrompt } from '../dialog'
 import Favicon from './Favicon.vue'
 import Icon from './Icon.vue'
 
 const collapsed = computed(() => store.sidebarCollapsed)
 const totalAccounts = computed(() => store.accounts.length)
+
+// ---------- 右键菜单（应用行 / 标签行 / 空白区） ----------
+
+function appMenu(e: MouseEvent, name: string) {
+  const items: CtxItem[] = [
+    { label: '新建该应用的账号', icon: 'plus', onClick: () => actions.newAccount({ app: name }) },
+    { label: '复制应用名', icon: 'copy', onClick: () => actions.copyPlain(name, '应用名') },
+    { divider: true },
+    { label: '重命名应用', icon: 'pencil', onClick: () => renameApp(name) },
+  ]
+  openContextMenu(e, items)
+}
+
+function tagMenu(e: MouseEvent, tag: string) {
+  const items: CtxItem[] = [
+    { label: '筛选该标签', icon: 'tag', onClick: () => actions.selectTag(tag) },
+    { label: '在此标签下新建账号', icon: 'plus', onClick: () => actions.newAccount({ tag }) },
+    { label: '复制标签名', icon: 'copy', onClick: () => actions.copyPlain(`#${tag}`, '标签') },
+    { divider: true },
+    { label: '重命名标签', icon: 'pencil', onClick: () => renameTag(tag) },
+    {
+      label: '从所有账号移除该标签',
+      icon: 'trash',
+      danger: true,
+      onClick: () => removeTag(tag),
+    },
+  ]
+  openContextMenu(e, items)
+}
+
+function blankMenu(e: MouseEvent) {
+  openContextMenu(e, [
+    { label: '新建账号', icon: 'plus', onClick: () => actions.newAccount() },
+    { label: '全局搜索', icon: 'search', hint: 'Ctrl+F', onClick: () => { store.paletteOpen = true } },
+    { divider: true },
+    {
+      label: collapsed.value ? '展开侧栏' : '折叠侧栏',
+      icon: collapsed.value ? 'panel-open' : 'panel-close',
+      onClick: () => actions.toggleSidebar(),
+    },
+    { label: '本地备份', icon: 'download', onClick: () => backupNow() },
+    { label: '打开设置', icon: 'settings', onClick: () => { store.settingsOpen = true } },
+  ])
+}
+
+function renameApp(name: string) {
+  openPrompt({
+    title: '重命名应用',
+    label: '应用名称',
+    value: name === '未命名' ? '' : name,
+    placeholder: '例如：GitHub',
+    confirmLabel: '重命名',
+    message: '会同时修改该应用下所有账号的应用名称。',
+    onConfirm: async (v) => {
+      try {
+        await actions.renameApp(name, v)
+      } catch (e) {
+        actions.toast(typeof e === 'string' ? e : '重命名失败')
+      }
+    },
+  })
+}
+
+function renameTag(tag: string) {
+  openPrompt({
+    title: '重命名标签',
+    label: '标签名',
+    value: tag,
+    placeholder: '例如：工作',
+    confirmLabel: '重命名',
+    onConfirm: async (v) => {
+      try {
+        await actions.renameTag(tag, v)
+      } catch (e) {
+        actions.toast(typeof e === 'string' ? e : '重命名失败')
+      }
+    },
+  })
+}
+
+function removeTag(tag: string) {
+  openPrompt({
+    title: '移除标签',
+    confirmOnly: true,
+    danger: true,
+    confirmLabel: '移除',
+    message: `将从所有账号上移除标签「${tag}」，账号本身不受影响。`,
+    onConfirm: async () => {
+      try {
+        await actions.deleteTag(tag)
+      } catch (e) {
+        actions.toast(typeof e === 'string' ? e : '操作失败')
+      }
+    },
+  })
+}
+
+async function backupNow() {
+  try {
+    await api.runLocalBackup()
+    actions.toast('本地备份完成')
+    void refreshBackup()
+  } catch (e) {
+    actions.toast(typeof e === 'string' ? `备份失败：${e}` : '备份失败')
+  }
+}
 
 // ---------- 同步 / 备份状态指示 ----------
 const backup = ref<BackupStatus | null>(null)
@@ -14,6 +122,8 @@ const nowTick = ref(Date.now())
 
 async function refreshBackup() {
   if (store.phase !== 'ready') return
+  // 隐藏到托盘后不再轮询同步状态（没人看，还白占一次 IPC）
+  if (store.windowHidden) return
   try {
     backup.value = await api.backupStatus()
   } catch {
@@ -54,7 +164,7 @@ onBeforeUnmount(() => window.clearInterval(backupTimer))
 </script>
 
 <template>
-  <nav class="sidenav" :class="{ collapsed }">
+  <nav class="sidenav" :class="{ collapsed }" @contextmenu.self.prevent="blankMenu($event)">
     <!-- 搜索框（列表内即时过滤） -->
     <div class="sidenav__search" v-if="!collapsed">
       <Icon name="search" :size="13" />
@@ -122,7 +232,7 @@ onBeforeUnmount(() => window.clearInterval(backupTimer))
       </button>
     </div>
 
-    <div class="sidenav__scroll">
+    <div class="sidenav__scroll" @contextmenu.self.prevent="blankMenu($event)">
       <!-- 应用区：账号按应用名聚合，一个应用可含多个账号 -->
       <template v-if="allApps.length">
         <div class="sidenav__sec" v-if="!collapsed">应用</div>
@@ -133,6 +243,7 @@ onBeforeUnmount(() => window.clearInterval(backupTimer))
           :class="{ 'is-on': store.view === 'app' && store.selectedApp === app.name }"
           :title="collapsed ? app.name : undefined"
           @click="actions.selectApp(app.name)"
+          @contextmenu.prevent.stop="appMenu($event, app.name)"
         >
           <Favicon
             class="sidenav__app-ava"
@@ -148,23 +259,42 @@ onBeforeUnmount(() => window.clearInterval(backupTimer))
         </button>
       </template>
 
-      <!-- 标签区 -->
+      <!-- 标签区：可折叠（状态记在 localStorage） -->
       <template v-if="allTags.length">
-        <div class="sidenav__sec" v-if="!collapsed">标签</div>
         <button
-          v-for="t in allTags"
-          :key="t.name"
-          class="sidenav__row"
-          :class="{ 'is-on': store.view === 'tag' && store.selectedTag === t.name }"
-          :title="collapsed ? `#${t.name}` : undefined"
-          @click="actions.selectTag(t.name)"
+          v-if="!collapsed"
+          type="button"
+          class="sidenav__sec sidenav__sec--toggle"
+          :title="store.tagsCollapsed ? '展开标签' : '收起标签'"
+          @click="actions.toggleTags()"
         >
-          <span class="sidenav__ico sidenav__ico--tag" :style="{ color: tagColor(t.name) }">#</span>
-          <template v-if="!collapsed">
-            <span class="sidenav__name">{{ t.name }}</span>
-            <span class="sidenav__count">{{ t.count }}</span>
-          </template>
+          <span class="sidenav__sec-label">标签</span>
+          <Icon
+            class="sidenav__sec-caret"
+            :class="{ 'is-closed': store.tagsCollapsed }"
+            name="chevron"
+            :size="11"
+          />
+          <span class="sidenav__sec-spacer"></span>
+          <span class="sidenav__sec-count">{{ allTags.length }}</span>
         </button>
+        <template v-if="!store.tagsCollapsed">
+          <button
+            v-for="t in allTags"
+            :key="t.name"
+            class="sidenav__row"
+            :class="{ 'is-on': store.view === 'tag' && store.selectedTag === t.name }"
+            :title="collapsed ? `#${t.name}` : undefined"
+            @click="actions.selectTag(t.name)"
+            @contextmenu.prevent.stop="tagMenu($event, t.name)"
+          >
+            <span class="sidenav__ico"><i class="sidenav__tag-bar" :style="{ background: tagColor(t.name) }"></i></span>
+            <template v-if="!collapsed">
+              <span class="sidenav__name">{{ t.name }}</span>
+              <span class="sidenav__count">{{ t.count }}</span>
+            </template>
+          </button>
+        </template>
       </template>
     </div>
 
@@ -248,10 +378,17 @@ onBeforeUnmount(() => window.clearInterval(backupTimer))
 .sidenav__search input {
   flex: 1;
   min-width: 0;
+  /* 聚焦样式由外层 :focus-within 统一画，内层不再出现浏览器原生焦点框 */
   border: none;
+  outline: none;
   background: transparent;
   font-size: 12px;
   color: var(--label);
+}
+
+/* 键盘聚焦时只让外层画一圈，内层不再叠一圈 */
+.sidenav__search input:focus-visible {
+  box-shadow: none;
 }
 
 .sidenav__search input::placeholder {
@@ -316,6 +453,55 @@ onBeforeUnmount(() => window.clearInterval(backupTimer))
   margin: 10px 8px 4px;
 }
 
+/* 可折叠的分区标题（标签）：文字与「应用」标题左对齐，箭头紧跟文字，数量靠右 */
+.sidenav__sec--toggle {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: calc(100% - 16px);
+  padding: 2px 0;
+  background: none;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s;
+}
+
+.sidenav__sec--toggle:hover {
+  color: var(--label-2);
+}
+
+.sidenav__sec-caret {
+  flex: none;
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+  opacity: 0.85;
+}
+
+.sidenav__sec-caret.is-closed {
+  transform: rotate(0deg);
+}
+
+.sidenav__sec-label {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidenav__sec-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidenav__sec-count {
+  flex: none;
+  font-weight: 500;
+  color: var(--label-3);
+  opacity: 0.75;
+}
+
 .sidenav__row {
   position: relative;
   display: flex;
@@ -358,9 +544,12 @@ onBeforeUnmount(() => window.clearInterval(backupTimer))
   color: var(--accent);
 }
 
-.sidenav__ico--tag {
-  font-size: 12px;
-  font-weight: 600;
+/* 标签行与列表保持同一形态：3px 色条（原来是彩色 # 号） */
+.sidenav__tag-bar {
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 
 .sidenav__app-ava {

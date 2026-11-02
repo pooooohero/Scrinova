@@ -56,22 +56,88 @@
   --modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.2);
   --input-bg: #ffffff;
   --input-border: rgba(0, 0, 0, 0.15);
-  --input-focus: #087f5c;
-  --focus-ring: rgba(8, 127, 92, 0.14);
+  /* 聚焦一律中性灰：界面里唯一的彩色信号留给选中态与标签，输入框聚焦不再发绿 */
+  --input-focus: rgba(0, 0, 0, 0.38);
+  --focus-ring: rgba(0, 0, 0, 0.07);
   --badge-bg: rgba(0, 0, 0, 0.06);
   /* 标签胶囊：--tag-c 由组件内联传入（tagColor()），
      浅色 12% tint、文字向主文字色收 70% 保对比；深色整体加浓 */
   --tag-tint: 12%;
 }
 
-/* 标签胶囊共享配方（AccountList / AccountDetail / SideNav）：
-   背景 = 标签色 tint，文字 = 标签色与正文色混合（浅色变深、深色变浅） */
-.tag-pill,
-.tag-badge {
-  color: color-mix(in srgb, var(--tag-c, var(--accent)) 70%, var(--label));
-  background: color-mix(in srgb, var(--tag-c, var(--accent)) var(--tag-tint), transparent);
-  border-radius: 999px;
+/* 标签统一形态：3px 色条 + 灰色文字。
+   颜色只做索引（色条），文字一律 --label-2，避免一行多个标签变成彩色小块；
+   --tag-c 由组件内联传入（tagColor()），深色主题自动跟随文字色。 */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  font-size: 11px;
   font-weight: 500;
+  line-height: 1.5;
+  color: var(--label-2);
+  white-space: nowrap;
+}
+
+.tag::before {
+  content: '';
+  flex: none;
+  width: 3px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--tag-c, var(--accent));
+}
+
+.tag__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 可点击的实心小块：表单已选标签 / 详情里可移除的标签 */
+.tag--box {
+  padding: 2px 8px 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tag-c, var(--accent)) var(--tag-tint), transparent);
+  color: color-mix(in srgb, var(--tag-c, var(--accent)) 55%, var(--label));
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.tag--box::before {
+  height: 11px;
+}
+
+.tag--box:hover {
+  background: color-mix(in srgb, var(--tag-c, var(--accent)) calc(var(--tag-tint) * 1.8), transparent);
+}
+
+/* 候选标签（可添加）：整体更淡，色条半透明，hover 才提亮 */
+.tag--add {
+  color: var(--label-3);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.tag--add::before {
+  opacity: 0.45;
+  transition: opacity 0.15s;
+}
+
+.tag--add:hover {
+  color: var(--label);
+}
+
+.tag--add:hover::before {
+  opacity: 1;
+}
+
+/* 折叠计数 +N */
+.tag-count {
+  font-size: 11px;
+  color: var(--label-3);
+  flex: none;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -100,8 +166,8 @@
     --modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
     --input-bg: #1f1f22;
     --input-border: rgba(255, 255, 255, 0.2);
-    --input-focus: #0ca678;
-    --focus-ring: rgba(12, 166, 120, 0.2);
+    --input-focus: rgba(255, 255, 255, 0.45);
+    --focus-ring: rgba(255, 255, 255, 0.09);
     --badge-bg: rgba(255, 255, 255, 0.1);
     --tag-tint: 20%;
   }
@@ -135,8 +201,8 @@
   --modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
   --input-bg: #1f1f22;
   --input-border: rgba(255, 255, 255, 0.2);
-  --input-focus: #0ca678;
-  --focus-ring: rgba(12, 166, 120, 0.2);
+  --input-focus: rgba(255, 255, 255, 0.45);
+  --focus-ring: rgba(255, 255, 255, 0.09);
   --badge-bg: rgba(255, 255, 255, 0.1);
   --tag-tint: 20%;
 }
@@ -350,8 +416,18 @@ input[type="checkbox"]:checked {
 .field__input:focus,
 .field__select:focus,
 .field__textarea:focus {
+  outline: none;
   border-color: var(--input-focus);
   box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+/* 文本选区也走中性灰：避免输入框内出现彩色选区块 */
+::selection {
+  background: rgba(0, 0, 0, 0.14);
+}
+
+.theme-dark ::selection {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .field__textarea {

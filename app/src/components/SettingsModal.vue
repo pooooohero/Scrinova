@@ -15,7 +15,9 @@ const error = ref('')
 const showPw = ref(false)
 
 type PaneKey = 'general' | 'security' | 'autofill' | 'sync' | 'data' | 'update' | 'about'
-const pane = ref<PaneKey>('general')
+// 右键菜单「关于 / 检查更新」可指定一次性定位；读一次就清掉，关闭后回到默认分区
+const pane = ref<PaneKey>((store.settingsPane as PaneKey) || 'general')
+store.settingsPane = ''
 const NAV: { key: PaneKey; label: string; icon: string }[] = [
   { key: 'general', label: '通用', icon: 'settings' },
   { key: 'security', label: '安全', icon: 'shield' },
