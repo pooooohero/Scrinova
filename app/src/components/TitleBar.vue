@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { api } from '../api'
 import { actions, store } from '../store'
+import { check } from '../updater'
 import { openContextMenu } from '../ctxmenu'
 import Icon from './Icon.vue'
 import Logo from './Logo.vue'
@@ -14,13 +14,14 @@ let timer: number | undefined
 
 // ---------- 标题栏空白处右键：应用级操作 ----------
 
+// 只做提示；下载安装去「设置 → 软件更新」完成
 async function checkUpdate() {
   try {
-    const info = await api.checkUpdate()
-    if (info.available) actions.toast(`发现新版本 ${info.latest ?? ''}`.trim())
-    else actions.toast(info.note || '已是最新版本')
-  } catch (e) {
-    actions.toast(typeof e === 'string' ? e : '检查更新失败')
+    const u = await check()
+    if (u) actions.toast(`发现新版本 ${u.version}，请到设置 → 软件更新安装`)
+    else actions.toast('已是最新版本')
+  } catch {
+    actions.toast('检查更新失败，请检查网络')
   }
 }
 

@@ -22,4 +22,5 @@ Desktop.ini
 # Logs & temp
 *.log
 *.tmp
+__pycache__/
 app/src-tauri/favicons/

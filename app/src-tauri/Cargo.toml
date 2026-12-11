@@ -45,6 +45,8 @@ sha2 = "0.10"
 # HTTP 客户端（默认 rustls，跨平台：Windows / macOS 均可编译）
 ureq = "3"
 base64 = "0.22"
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
 
 [target."cfg(windows)".dependencies]
 # 后台常驻内存优化：隐藏时通过 ICoreWebView2_19::TrySuspend 挂起渲染进程。

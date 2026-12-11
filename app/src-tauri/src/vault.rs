@@ -802,25 +802,6 @@ impl Vault {
         self.set_meta("webdav_pw", &sealed)
     }
 
-    /// GitHub PAT（DEK 加密后存 meta）：私有仓库检查更新用；未设置时返回空串
-    pub fn github_token(&self) -> Result<String, String> {
-        match self.get_meta("github_token")? {
-            None => Ok(String::new()),
-            Some(b) => self.unseal_str(&b),
-        }
-    }
-
-    pub fn set_github_token(&self, token: &str) -> Result<(), String> {
-        if token.is_empty() {
-            self.conn
-                .execute("DELETE FROM meta WHERE key = 'github_token'", [])
-                .map_err(|e| e.to_string())?;
-            return Ok(());
-        }
-        let sealed = self.seal_str(token)?;
-        self.set_meta("github_token", &sealed)
-    }
-
     // ---------- v3 迁移：取消分组，分组名折叠为标签 ----------
 
     /// 旧库（v2，accounts 带 group_id、有 groups 表）→ 新模型：

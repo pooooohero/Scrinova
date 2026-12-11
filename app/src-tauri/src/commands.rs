@@ -603,27 +603,6 @@ pub async fn webdav_download(
     Ok(())
 }
 
-/// 检查更新：与 GitHub Releases 最新版本比较（仓库未配置时返回提示，不报错）。
-/// 私有仓库：已配置 GitHub Token 时随请求携带（库锁定时视为未配置）。
-/// 网络请求走 spawn_blocking，不占用异步执行器线程。
-#[tauri::command]
-pub async fn check_update(
-    state: State<'_, AppState>,
-    app: tauri::AppHandle,
-) -> Result<crate::update::UpdateInfo, String> {
-    let current = app.package_info().version.to_string();
-    let token = with_vault(&state, |v| v.github_token()).unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || Ok(crate::update::check(&current, &token)))
-        .await
-        .map_err(|e| format!("任务中断: {e}"))?
-}
-
-/// 保存 GitHub Token（私有仓库检查更新用，DEK 加密存储）；传空串清除
-#[tauri::command]
-pub async fn set_github_token(state: State<'_, AppState>, token: String) -> Result<(), String> {
-    with_vault(&state, |v| v.set_github_token(token.trim()))
-}
-
 // ---------- 账号分享（scrinova-share v1，纯函数无状态） ----------
 
 /// 生成分享载荷：口令/载荷/指纹一并返回；口令只展示一次，由前端负责提示

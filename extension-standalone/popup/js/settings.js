@@ -156,15 +156,84 @@ export function openSettingsModal() {
   }
 
   // ---------- 关于 ----------
+  const REPO_URL = 'https://github.com/pooooohero/Scrinova'
+  const RELEASES_URL = `${REPO_URL}/releases/latest`
+
   function paneAbout() {
+    const ver = chrome.runtime.getManifest().version
     paneEl.appendChild(
       h('div', { class: 'about' },
         h('div', { class: 'about__logo' }, logoMark(56)),
         h('div', { class: 'about__name' }, 'Scrinova 独立版'),
-        h('div', { class: 'about__ver' }, `Version ${chrome.runtime.getManifest().version}`),
+        h('div', { class: 'about__ver' }, `Version ${ver}`),
         h('div', { class: 'about__desc', style: 'font-size:11px;color:var(--label-3)' }, '数据仅存本机浏览器，不上传任何服务器'),
+        h('button', {
+          class: 'about__link',
+          onclick: () => chrome.tabs.create({ url: REPO_URL }),
+        }, icon('open', 13), h('span', {}, 'github.com/pooooohero/Scrinova')),
+        h('div', { class: 'about__license' }, '开源许可 · MIT'),
       ),
     )
+
+    // 软件更新：与 GitHub Releases 最新发布版本比对；新版引导到 Releases 页下载新 zip
+    paneEl.appendChild(sec('软件更新', 'margin-top:14px'))
+    const updDesc = h('div', { class: 'set-desc' }, '尚未检查')
+    const goBtn = h('button', {
+      class: 'btn-solid set-action',
+      style: 'display:none;height:30px;padding:0 14px;border-radius:8px;font-size:12.5px;flex:none',
+      onclick: () => chrome.tabs.create({ url: RELEASES_URL }),
+    }, '前往下载页')
+    const checkBtn = h('button', {
+      class: 'btn set-action',
+      onclick: () => checkExtUpdate(updDesc, goBtn, checkBtn),
+    }, '检查更新')
+    paneEl.appendChild(card(
+      h('div', { class: 'set-row' },
+        h('div', { class: 'set-main' },
+          h('div', { class: 'set-name' }, '检查更新'),
+          updDesc,
+        ),
+        h('div', { class: 'about__ops' }, checkBtn, goBtn),
+      ),
+    ))
+  }
+
+  /** 拉取 GitHub Releases 最新版本并与 manifest 版本比较（公开仓库，无需凭证） */
+  async function checkExtUpdate(descEl, goBtn, checkBtn) {
+    descEl.textContent = '正在检查…'
+    goBtn.style.display = 'none'
+    checkBtn.disabled = true
+    const cur = chrome.runtime.getManifest().version
+    try {
+      const resp = await fetch('https://api.github.com/repos/pooooohero/Scrinova/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      })
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      const data = await resp.json()
+      const latest = String(data.tag_name || '').replace(/^[vV]/, '').trim()
+      if (!latest) throw new Error('响应缺少版本号')
+      if (isNewer(latest, cur)) {
+        descEl.textContent = `发现新版本 ${latest}，前往 Releases 页下载新的 zip 重新加载`
+        goBtn.style.display = ''
+      } else {
+        descEl.textContent = '已是最新版本'
+      }
+    } catch (e) {
+      descEl.textContent = `检查失败：${e && e.message ? e.message : '网络错误'}`
+    } finally {
+      checkBtn.disabled = false
+    }
+  }
+
+  /** 语义化版本比较：a > b 返回 true；逐段数字比较，缺失段按 0 */
+  function isNewer(a, b) {
+    const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0)
+    const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0)
+    for (let i = 0; i < 3; i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0)
+      if (d) return d > 0
+    }
+    return false
   }
 
   function renderPane() {

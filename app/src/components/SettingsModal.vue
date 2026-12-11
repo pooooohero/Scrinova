@@ -3,7 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { getVersion } from '@tauri-apps/api/app'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { save } from '@tauri-apps/plugin-dialog'
-import { api, passwordStrength, type BackupStatus, type Settings, type UpdateInfo } from '../api'
+import { api, passwordStrength, type BackupStatus, type Settings } from '../api'
+import { check, relaunch, openReleasesPage, type Update } from '../updater'
 import { clearServerFaviconCache } from '../favicon'
 import { openPrompt } from '../dialog'
 import { actions, store } from '../store'
@@ -420,10 +421,15 @@ async function submitChangePw() {
   }
 }
 
-// 软件更新页：动态版本 + 检查更新
+// 软件更新页：应用内自动更新（tauri-plugin-updater）
 const appVersion = ref('')
-const upd = ref<UpdateInfo | null>(null)
-const updBusy = ref(false)
+type UpdState = 'idle' | 'checking' | 'uptodate' | 'available' | 'downloading' | 'installed'
+const updState = ref<UpdState>('idle')
+const updVersion = ref('')
+const updNotes = ref('')
+const updError = ref('')
+const dlPct = ref(0)
+let updUpdate: Update | null = null
 
 async function loadVersion() {
   try {
@@ -434,38 +440,56 @@ async function loadVersion() {
 }
 
 async function checkUpdate() {
-  updBusy.value = true
+  updError.value = ''
+  updState.value = 'checking'
   try {
-    upd.value = await api.checkUpdate()
-  } catch (e) {
-    upd.value = {
-      current: appVersion.value,
-      available: false,
-      latest: null,
-      url: null,
-      note: typeof e === 'string' ? e : '检查失败',
-      token_set: false,
+    const u = await check()
+    if (u) {
+      updUpdate = u
+      updVersion.value = u.version
+      updNotes.value = (u.body ?? '').trim()
+      updState.value = 'available'
+    } else {
+      updUpdate = null
+      updState.value = 'uptodate'
     }
-  } finally {
-    updBusy.value = false
+  } catch (e) {
+    updState.value = 'idle'
+    updError.value = typeof e === 'string' ? e : '无法连接更新源，请稍后重试'
   }
 }
 
-// GitHub Token（私有仓库检查更新用）
-const ghToken = ref('')
-const ghBusy = ref(false)
-
-async function saveGhToken() {
-  ghBusy.value = true
+/** 下载并静默安装新版本；完成后由用户点击重启生效 */
+async function installUpdate() {
+  const u = updUpdate
+  if (!u || updState.value !== 'available') return
+  updState.value = 'downloading'
+  dlPct.value = 0
+  let total = 0
+  let received = 0
   try {
-    await api.setGithubToken(ghToken.value.trim())
-    ghToken.value = ''
-    actions.toast('Token 已保存')
-    await checkUpdate()
+    await u.downloadAndInstall((event) => {
+      if (event.event === 'Started') {
+        total = event.data.contentLength ?? 0
+      } else if (event.event === 'Progress') {
+        received += event.data.chunkLength
+        if (total > 0) dlPct.value = Math.min(99, Math.round((received / total) * 100))
+      } else if (event.event === 'Finished') {
+        dlPct.value = 100
+        updState.value = 'installed'
+      }
+    })
   } catch (e) {
-    actions.toast(typeof e === 'string' ? `保存失败：${e}` : '保存失败')
-  } finally {
-    ghBusy.value = false
+    updState.value = 'available'
+    updError.value = typeof e === 'string' ? e : '下载或安装失败，请重试'
+  }
+}
+
+async function restartToUpdate() {
+  try {
+    await relaunch()
+  } catch {
+    /* 重启失败保持原状，用户可手动重开应用 */
   }
 }
 
@@ -532,11 +556,11 @@ async function doRestore() {
 
 // 首次切到「软件更新」页自动检查一次
 watch(pane, (p) => {
-  if (p === 'update' && !upd.value && !updBusy.value) void checkUpdate()
+  if (p === 'update' && updState.value === 'idle' && !updError.value) void checkUpdate()
 })
 
-function openDownloadPage() {
-  if (upd.value?.url) void openUrl(upd.value.url)
+function openRepo() {
+  void openUrl('https://github.com/pooooohero/Scrinova')
 }
 
 onMounted(() => {
@@ -923,41 +947,42 @@ onMounted(() => {
               <div class="set-row">
                 <div class="set-main">
                   <div class="set-name">检查更新</div>
-                  <div class="set-desc" v-if="upd && upd.available">
-                    <span class="about__new-text">发现新版本 {{ upd.latest }}</span>
+                  <div class="set-desc" v-if="updState === 'available'">
+                    <span class="about__new-text">发现新版本 {{ updVersion }}</span>
                   </div>
-                  <div class="set-desc set-ok" v-else-if="upd && upd.latest">已是最新版本（{{ upd.latest }}）</div>
-                  <div class="set-desc set-warn" v-else-if="upd && upd.note">{{ upd.note }}</div>
+                  <div class="set-desc set-ok" v-else-if="updState === 'uptodate'">已是最新版本</div>
+                  <div class="set-desc set-warn" v-else-if="updError">{{ updError }}</div>
+                  <div class="set-desc" v-else-if="updState === 'checking'">正在检查…</div>
                   <div class="set-desc" v-else>尚未检查</div>
+                  <div class="upd-notes" v-if="updNotes && updState === 'available'">{{ updNotes }}</div>
+                  <div class="upd-progress" v-if="updState === 'downloading' || updState === 'installed'">
+                    <div class="upd-progress__bar"><div class="upd-progress__fill" :style="{ width: dlPct + '%' }" /></div>
+                    <span class="upd-progress__pct">{{ updState === 'installed' ? '安装完成' : dlPct + '%' }}</span>
+                  </div>
                 </div>
                 <div class="about__ops">
-                  <button v-if="upd && upd.available" class="btn btn--primary set-action" @click="openDownloadPage">
-                    前往下载
+                  <button v-if="updState === 'installed'" class="btn btn--primary set-action" @click="restartToUpdate">
+                    <Icon name="refresh" :size="13" /> 重启完成更新
                   </button>
-                  <button class="btn set-action" :disabled="updBusy" @click="checkUpdate">
-                    <Icon name="refresh" :size="13" /> {{ updBusy ? '检查中…' : '检查更新' }}
+                  <button
+                    v-else-if="updState === 'available'"
+                    class="btn btn--primary set-action"
+                    :disabled="updState !== 'available'"
+                    @click="installUpdate"
+                  >
+                    <Icon name="download" :size="13" /> 下载并安装
                   </button>
-                </div>
-              </div>
-              <div class="set-row">
-                <div class="set-main">
-                  <div class="set-name">GitHub Token</div>
-                  <div class="set-desc">仓库为私有时的访问凭证（PAT，需仓库读取权限），加密保存在本地库中</div>
-                </div>
-                <div class="upd-token">
-                  <input
-                    v-model="ghToken"
-                    type="password"
-                    class="field__input upd-token__input"
-                    :placeholder="upd?.token_set ? '已配置 · 输入可覆盖' : 'ghp_…'"
-                    spellcheck="false"
-                    autocomplete="off"
-                  />
-                  <button class="btn set-action" :disabled="ghBusy || !ghToken.trim()" @click="saveGhToken">
-                    保存
+                  <button v-else class="btn set-action" :disabled="updState === 'checking'" @click="checkUpdate">
+                    <Icon name="refresh" :size="13" /> {{ updState === 'checking' ? '检查中…' : '检查更新' }}
+                  </button>
+                  <button class="btn set-action" @click="openReleasesPage">
+                    <Icon name="external" :size="13" /> 前往下载页
                   </button>
                 </div>
               </div>
+            </div>
+            <div class="set-desc upd-auto-hint">
+              应用内更新经 Ed25519 签名校验，从 GitHub Releases 分发；安装后本地数据不受影响。
             </div>
           </template>
 
@@ -968,6 +993,12 @@ onMounted(() => {
               <div class="about__name">Scrinova</div>
               <div class="about__ver">版本 {{ appVersion || '…' }}</div>
               <p class="about__desc">本地优先的桌面密码管理器：数据只存本机，Argon2id 派生密钥 + AES-256-GCM 层层加密，无账号、无云端、完全离线。</p>
+              <div class="about__links">
+                <button class="about__link" @click="openRepo">
+                  <Icon name="external" :size="13" /> github.com/pooooohero/Scrinova
+                </button>
+                <span class="about__license">开源许可 · MIT</span>
+              </div>
             </div>
           </template>
 
@@ -1402,18 +1433,89 @@ onMounted(() => {
   flex: none;
 }
 
-.upd-token {
+/* 更新说明（Release Notes 折叠展示） */
+.upd-notes {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--row-hover);
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--label-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+/* 下载进度条 */
+.upd-progress {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: 8px;
+}
+
+.upd-progress__bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--row-hover);
+  overflow: hidden;
+}
+
+.upd-progress__fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.upd-progress__pct {
+  font-size: 11px;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 60px;
+  text-align: right;
   flex: none;
 }
 
-.upd-token__input {
-  width: 220px;
-  height: 28px;
+.upd-auto-hint {
+  margin: 10px 18px 0;
+  font-size: 11px;
+  color: var(--label-3);
+}
+
+/* 关于页：源仓库链接 + 许可证 */
+.about__links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.about__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
-  padding: 0 8px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+.about__link:hover {
+  background: var(--accent-tint);
+}
+
+.about__license {
+  font-size: 11px;
+  color: var(--label-3);
 }
 
 .about__new-text {

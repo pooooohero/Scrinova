@@ -145,21 +145,6 @@ export interface NativeHostStatus {
   registry_ok: boolean
 }
 
-export interface UpdateInfo {
-  /** 当前运行的版本 */
-  current: string
-  /** 是否有更新 */
-  available: boolean
-  /** 远端最新版本号（未配置 / 检查失败时为 null） */
-  latest: string | null
-  /** Releases 下载页 */
-  url: string | null
-  /** 面向用户的一句话说明（未配置 / 网络失败原因） */
-  note: string
-  /** 是否已配置 GitHub Token（私有仓库访问用） */
-  token_set: boolean
-}
-
 export interface Settings {
   auto_lock_minutes: number
   clipboard_clear: boolean
@@ -318,11 +303,6 @@ export const api = {
 
   getAutostart: () => invoke<boolean>('get_autostart'),
   setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
-
-  /** 检查更新：与 GitHub Releases 最新版本比较（未配置更新源时 available=false + note 说明） */
-  checkUpdate: () => invoke<UpdateInfo>('check_update'),
-  /** 保存 GitHub Token（私有仓库检查更新用，DEK 加密存储）；传空串清除 */
-  setGithubToken: (token: string) => invoke<void>('set_github_token', { token }),
 
   // 账号分享
   shareCreate: (account: AccountFull, options: ShareOptions, expiresHint: string | null) =>
