@@ -129,12 +129,18 @@ pub struct SearchHit {
     pub totp_period: Option<u64>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// 端点列表投影（label+url，不含密码；MCP 侧用它区分客户端/服务端等入口）
+    #[serde(default)]
+    pub urls: Vec<NamedUrl>,
 }
 
 #[derive(Serialize)]
 pub struct TotpNowResult {
     pub code: String,
     pub remaining: u64,
+    /// 码过期时刻（Unix 秒）。AI 客户端跨多轮调用判断用绝对时间比相对秒数更稳
+    #[serde(default)]
+    pub expires_at: Option<i64>,
 }
 
 // ---------- 安全体检 ----------

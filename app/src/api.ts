@@ -295,7 +295,10 @@ export const api = {
   exportVault: (path: string, password: string | null, includeSecrets: boolean) =>
     invoke<void>('export_vault', { path, password, includeSecrets }),
   importVault: (path: string, password: string) => invoke<void>('import_vault', { path, password }),
-  importBrowserCsv: (path: string) => invoke<number>('import_browser_csv', { path }),
+  exportExtensionBundle: (path: string, password: string) =>
+    invoke<number>('export_extension_bundle', { path, password }),
+  setDesktopPendingFill: (accountId: string) =>
+    invoke<void>('set_desktop_pending_fill', { accountId }),
 
   webdavTest: (url: string, username: string, password: string) =>
     invoke<void>('webdav_test', { url, username, password }),

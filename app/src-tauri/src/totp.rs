@@ -148,6 +148,38 @@ pub fn generate(p: &TotpParams, now_unix: u64) -> Result<String, String> {
     Ok(format!("{:0width$}", otp, width = p.digits as usize))
 }
 
+/// 等待决策（纯函数，供 generate_wait 与单测复用）：
+/// 剩余秒数不足 min_remaining 时返回应等待的毫秒数（到窗口边界 + 50ms 余量），
+/// 否则 None（min_remaining=0 视为不等待；min_remaining clamp 到 period）。
+fn wait_millis(remaining: u64, min_remaining: u64, period: u64) -> Option<u64> {
+    let min = min_remaining.min(period);
+    if min == 0 || remaining >= min {
+        None
+    } else {
+        Some(remaining * 1000 + 50)
+    }
+}
+
+/// 带最低剩余秒数保证的当前码：剩余不足 min_remaining 时等到下一窗口
+/// 边界再取新码（最多等一个周期）。min_remaining=0 时立即返回当前码。
+/// 返回 (code, remaining)。
+pub fn generate_wait(p: &TotpParams, min_remaining: u64) -> Result<(String, u64), String> {
+    loop {
+        let now_unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_secs();
+        let remaining = p.period - now_unix % p.period;
+        match wait_millis(remaining, min_remaining, p.period) {
+            None => {
+                let code = generate(p, now_unix)?;
+                return Ok((code, remaining));
+            }
+            Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +195,20 @@ mod tests {
             algorithm: "SHA1".into(),
         };
         assert_eq!(generate(&p, 59).unwrap(), "94287082");
+    }
+
+    #[test]
+    fn wait_millis_decision() {
+        // 剩余不足 → 等到窗口边界 + 50ms
+        assert_eq!(wait_millis(3, 5, 30), Some(3050));
+        assert_eq!(wait_millis(0, 5, 30), Some(50));
+        // 剩余充足 → 不等
+        assert_eq!(wait_millis(10, 5, 30), None);
+        assert_eq!(wait_millis(30, 30, 30), None);
+        // min_remaining=0 → 永不等（旧行为）
+        assert_eq!(wait_millis(1, 0, 30), None);
+        // clamp：min_remaining 超过 period 时按 period 判定
+        assert_eq!(wait_millis(30, 60, 30), None);
+        assert_eq!(wait_millis(10, 60, 30), Some(10050));
     }
 }

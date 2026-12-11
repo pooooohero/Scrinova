@@ -51,6 +51,8 @@ export const store = reactive({
   sidebarCollapsed: localStorage.getItem('kn.sidebarCollapsed') === '1',
   /** 侧栏「标签」分区是否收起（默认展开，按用户操作记忆） */
   tagsCollapsed: localStorage.getItem('kn.tagsCollapsed') === '1',
+  /** 应用视图是否按标签分组展示（开关在列表头部，localStorage 记忆） */
+  appGroupByTag: localStorage.getItem('kn.appGroupByTag') === '1',
   searchText: '',
   /** 打开设置时直接定位到哪个分区（右键菜单「关于/检查更新」用），消费后清空 */
   settingsPane: '',
@@ -59,7 +61,7 @@ export const store = reactive({
   paletteOpen: false,
   settingsOpen: false,
   accountEditor: null as AccountEditorState | null,
-  transfer: null as 'export' | 'import' | 'browser' | null,
+  transfer: null as 'export' | 'import' | null,
 
   // ---------- 账号分享 ----------
   /** 分享弹窗：正被分享的账号（快照，关闭即丢弃） */
@@ -301,6 +303,12 @@ export const actions = {
   toggleTags() {
     store.tagsCollapsed = !store.tagsCollapsed
     localStorage.setItem('kn.tagsCollapsed', store.tagsCollapsed ? '1' : '0')
+  },
+
+  /** 应用视图按标签分组 开/关 */
+  toggleAppGroupByTag() {
+    store.appGroupByTag = !store.appGroupByTag
+    localStorage.setItem('kn.appGroupByTag', store.appGroupByTag ? '1' : '0')
   },
 
   // ---------- 私密保险库 ----------

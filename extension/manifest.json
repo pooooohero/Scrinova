@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Scrinova 自动填充",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "从 Scrinova 保险库自动填充网页登录凭证",
   "icons": {
     "16": "icons/16.png",

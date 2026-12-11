@@ -56,7 +56,11 @@
   const RX = {
     user: /username|user[\s_-]?(name|id|account)?|email|account|login[\s_-]?(name|id)?|phone|mobile|tel|邮箱|账号|帐号|用户名|手机|电话|登录名/,
     code: /one[\s_-]?time[\s_-]?code|otp|totp|verify|verification|vcode|auth[\s_-]?code|sms[\s_-]?code|dynamic|security[\s_-]?code|验证码|动态码|短信码|安全码|口令/,
+    // 动态码（TOTP）强信号：命中时优先于一般 code 特征
+    otp: /one[\s_-]?time[\s_-]?code|otp|totp|2fa|two[\s_-]?factor|authenticator|动态码|动态口令/,
     captcha: /captcha|verify[\s_-]?(code|img)|vcode|check[\s_-]?code|valid[\s_-]?code|图形验证|验证码图片|看不清/,
+    // 短信验证码：另一类验证码，动态码（TOTP）填进去站点只会报「验证码错误」
+    sms: /sms[\s_-]?code|短信验证?码|手机验证?码/,
     // 搜索框绝不能被当成账号框填充
     search: /search|query|keyword|filter[\s_-]?box|搜索|查询|检索/,
   }
@@ -119,7 +123,7 @@
   /**
    * 表单字段分类。策略（按可靠度排序）：
    * 1) 密码框：type=password（最可靠）
-   * 2) 动态验证码：autocomplete=one-time-code 或特征串命中
+   * 2) 动态验证码（TOTP）：强信号优先，图形验证码/短信码字段一律排除
    * 3) 用户名：**只在与密码框同一容器、且位于密码框之前**的文本框里挑选
    *    （避免把密码框后面无关的输入框当成账号，例如邮箱/验证框）
    * 4) 没有密码框时：命中特征串的文本框 > 全页唯一文本框（分步登录）
@@ -150,13 +154,23 @@
       return true
     })
 
-    // 2) 动态验证码（排除密码框与密码类字段）
+    // 2) 动态验证码（TOTP）：强信号（one-time-code / otp / 动态码）优先，其次一般特征；
+    //    图形验证码 / 短信码字段不参与判定（见 isOtherCodeField）
     const code =
-      usable.find((el) => RX.code.test(signature(el)) && !RX_PWD.test(signature(el))) || null
+      usable.find(
+        (el) => RX.otp.test(signature(el)) && !RX_PWD.test(signature(el)) && !isOtherCodeField(el),
+      ) ||
+      usable.find(
+        (el) => RX.code.test(signature(el)) && !RX_PWD.test(signature(el)) && !isOtherCodeField(el),
+      ) ||
+      null
 
     const pickUser = (list) => {
       const named = list.filter(
-        (el) => RX.user.test(signature(el)) || el.type === 'email' || el.type === 'tel',
+        (el) =>
+          (RX.user.test(signature(el)) || el.type === 'email' || el.type === 'tel') &&
+          // 短信验证码框带「手机」字样，会被 RX.user 误命中，这里排除
+          !RX.sms.test(signature(el)),
       )
       return named[0] || null
     }
@@ -166,19 +180,33 @@
     if (pwd) {
       const scope = pwd.closest('form') || document.body
       const before = usable.filter(
-        (el) => el !== code && isTextish(el) && scope.contains(el) && isBefore(el, pwd),
+        (el) =>
+          el !== code &&
+          isTextish(el) &&
+          scope.contains(el) &&
+          isBefore(el, pwd) &&
+          !isOtherCodeField(el),
       )
       user = pickUser(before) || before[before.length - 1] || null
 
       // 账号框和密码框不在同一个 form / 容器里（常见于只用 div 拼的登录页）
       if (!user) {
-        user = pickUser(usable.filter((el) => el !== code && isTextish(el) && isBefore(el, pwd)))
+        user = pickUser(
+          usable.filter(
+            (el) => el !== code && isTextish(el) && isBefore(el, pwd) && !isOtherCodeField(el),
+          ),
+        )
       }
 
       // 极少见：账号框排在密码框后面（仅当前面完全没有候选时才考虑）
       if (!user) {
         const after = usable.filter(
-          (el) => el !== code && isTextish(el) && scope.contains(el) && !isBefore(el, pwd),
+          (el) =>
+            el !== code &&
+            isTextish(el) &&
+            scope.contains(el) &&
+            !isBefore(el, pwd) &&
+            !isOtherCodeField(el),
         )
         user =
           after.find((el) => (el.getAttribute('autocomplete') || '').includes('username')) ||
@@ -187,7 +215,9 @@
       }
     } else {
       // 4) 分步登录 / 只有账号的页面
-      const texts = usable.filter((el) => el !== code && isTextish(el))
+      const texts = usable.filter(
+        (el) => el !== code && isTextish(el) && !isOtherCodeField(el),
+      )
       user = pickUser(texts) || (texts.length === 1 ? texts[0] : null)
     }
 
@@ -308,6 +338,33 @@
       if (el.tagName === 'IMG' && r.width >= 60 && r.width <= 220 && r.height >= 20 && r.height <= 90 && nearInput) return el
     }
     return null
+  }
+
+  /** 验证码图片识别结果缓存（1.5 秒）：分类阶段会频繁调用 */
+  let captchaImgCache = { at: 0, val: false }
+  function captchaImgSeen() {
+    const now = Date.now()
+    if (now - captchaImgCache.at < 1500) return captchaImgCache.val
+    captchaImgCache = { at: now, val: !!detectCaptchaImg() }
+    return captchaImgCache.val
+  }
+
+  /**
+   * 是否属于「不该填动态码」的验证码字段：图形验证码 / 短信验证码。
+   * 图形码框常叫 vcode/verifycode/「验证码」，旧逻辑第一个命中就选了它，
+   * 把动态码填进去站点只会报「验证码错误」——这是跳转/自动填充后
+   * 验证码报错的典型根因。分层判定：
+   *  - 短信码特征 → 一律排除
+   *  - 图形码硬特征（captcha / 图形验证 / 验证码图片 / 看不清 / checkcode / validcode）→ 一律排除
+   *  - 模糊特征（verify / vcode / 裸「验证码」）→ 仅当页面确有验证码图片时排除
+   *    （两步验证的动态码页常就叫「验证码」，此时页面没有图形码图片）
+   */
+  function isOtherCodeField(el) {
+    const s = signature(el)
+    if (RX.sms.test(s)) return true
+    if (/captcha|图形验证|验证码图片|看不清|check[\s_-]?code|valid[\s_-]?code/.test(s)) return true
+    if (/verify|vcode|验证码/.test(s)) return captchaImgSeen()
+    return false
   }
 
   // ---------- 挑战类验证（图形码 / 滑块 / 点选）----------
@@ -806,6 +863,7 @@
   //      用户手动改过就彻底停手
   //   ③ 提交前剩余不足 4 秒 → 先换码再提交
   //   ④ 两步登录：验证码框晚出现时，用刚填过的账号补填（lastAccount）
+  //   ⑤ 图形验证码 / 短信码字段绝不填动态码（另一类验证码，填了必报「验证码错误」）
   const TOTP_MIN_FILL = 3
   const TOTP_MIN_SUBMIT = 4
   const LAST_ACCOUNT_TTL = 5 * 60_000
@@ -847,6 +905,9 @@
   /** 取码并填入 el；opts.silent=true 时不弹提示（自动续填用） */
   async function fillTotp(el, accountId, opts) {
     if (!el || !document.contains(el)) return false
+    // 兜底闸门：图形验证码 / 短信码字段绝不填动态码（fillTotp 有多个调用点，
+    // 分类阶段漏网的在这里拦住，避免站点报「验证码错误」）
+    if (isOtherCodeField(el)) return false
     const got = await fetchFreshTotp(accountId, TOTP_MIN_FILL)
     if (!got || !setValue(el, got.code)) return false
     watchTotpExpiry(el, accountId, got.code, got.remaining)

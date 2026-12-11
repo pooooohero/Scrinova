@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-appearance="light">
+<head>
+  <meta charset="UTF-8" />
+  <title>Scrinova</title>
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 侧栏（JS 渲染） -->
+    <aside id="sidenav" class="sidenav"></aside>
+
+    <!-- 主区（JS 渲染：toolbar + 匹配横幅 + 列表 / 回收站） -->
+    <main id="main" class="main"></main>
+
+    <!-- 详情覆盖面板 / 模态 / 右键菜单（JS 渲染） -->
+    <div id="overlayRoot"></div>
+    <div id="modalRoot"></div>
+    <div id="ctxRoot"></div>
+    <div id="toastHost"></div>
+
+    <!-- 锁屏（JS 渲染） -->
+    <div id="lockRoot"></div>
+  </div>
+
+  <!-- argon2（hash-wasm UMD）：分享功能派生 KEK 用，先于 module 挂 window.hashwasm -->
+  <script src="../core/vendor/argon2.umd.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

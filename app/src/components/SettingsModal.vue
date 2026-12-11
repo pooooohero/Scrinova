@@ -2,8 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import { openUrl } from '@tauri-apps/plugin-opener'
+import { save } from '@tauri-apps/plugin-dialog'
 import { api, passwordStrength, type BackupStatus, type Settings, type UpdateInfo } from '../api'
 import { clearServerFaviconCache } from '../favicon'
+import { openPrompt } from '../dialog'
 import { actions, store } from '../store'
 import Icon from './Icon.vue'
 import Logo from './Logo.vue'
@@ -307,7 +309,7 @@ function close() {
   store.settingsOpen = false
 }
 
-function openTransfer(mode: 'import' | 'export' | 'browser') {
+function openTransfer(mode: 'import' | 'export') {
   store.settingsOpen = false
   store.transfer = mode
 }
@@ -325,6 +327,34 @@ async function emptyTrash() {
 async function lockNow() {
   store.settingsOpen = false
   actions.lock()
+}
+
+/** 导出扩展导入包（scrinova-ext JSON）：全量账号字段级加密打包，独立版扩展「设置 → 数据 → 导入」直接使用 */
+function exportExtension() {
+  openPrompt({
+    title: '导出扩展导入包',
+    label: '设置导入密码（扩展端导入时需输入同一密码）',
+    placeholder: '导入包密码（至少 8 位）',
+    confirmLabel: '导出',
+    onConfirm: async (pwd) => {
+      if (pwd.length < 8) {
+        actions.toast('导入包密码至少 8 位')
+        return
+      }
+      try {
+        const path = await save({
+          title: '导出扩展导入包',
+          defaultPath: 'Scrinova_Extension_Import.json',
+          filters: [{ name: 'JSON', extensions: ['json'] }],
+        })
+        if (!path) return
+        const n = await api.exportExtensionBundle(path, pwd)
+        actions.toast(`已导出 ${n} 个账号的扩展导入包`)
+      } catch (e) {
+        actions.toast(typeof e === 'string' ? e : '导出扩展导入包失败')
+      }
+    },
+  })
 }
 
 // 修改主密码（弹窗形式，设置 → 安全入口）
@@ -862,8 +892,8 @@ onMounted(() => {
                 <button class="btn set-action" @click="openTransfer('import')">
                   <Icon name="upload" :size="14" /> 导入备份
                 </button>
-                <button class="btn set-action" @click="openTransfer('browser')">
-                  <Icon name="external" :size="14" /> 浏览器导入
+                <button class="btn set-action" @click="exportExtension">
+                  <Icon name="download" :size="14" /> 导出扩展导入包
                 </button>
                 <button class="btn set-action set-action--danger" @click="emptyTrash">
                   <Icon name="trash" :size="14" /> 清空回收站

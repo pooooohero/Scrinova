@@ -1524,8 +1524,8 @@ impl Vault {
     // ---------- 搜索 / TOTP ----------
 
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>, String> {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
+        let needles = split_query(query);
+        if needles.is_empty() {
             return Ok(Vec::new());
         }
         let accounts = self.list_accounts()?;
@@ -1535,14 +1535,20 @@ impl Vault {
                 Ok(f) => f,
                 Err(_) => continue,
             };
-            let notes_hit = full.notes.to_lowercase().contains(&needle);
-            let url_hit = full.urls.iter().any(|u| {
-                u.url.to_lowercase().contains(&needle) || u.label.to_lowercase().contains(&needle)
-            });
-            let tags_hit = full.tags.iter().any(|t| t.to_lowercase().contains(&needle));
-            let title_hit = item.title.to_lowercase().contains(&needle)
-                || item.username.to_lowercase().contains(&needle);
-            if title_hit || notes_hit || url_hit || tags_hit {
+            // 干草堆：标题 / 用户名 / 备注 / 端点(url+label) / 标签，全部小写折叠
+            let mut haystacks = vec![
+                item.title.to_lowercase(),
+                item.username.to_lowercase(),
+                full.notes.to_lowercase(),
+            ];
+            for u in &full.urls {
+                haystacks.push(u.url.to_lowercase());
+                haystacks.push(u.label.to_lowercase());
+            }
+            for t in &full.tags {
+                haystacks.push(t.to_lowercase());
+            }
+            if query_matches(&needles, &haystacks) {
                 hits.push(SearchHit {
                     account_id: item.id,
                     title: item.title,
@@ -1550,6 +1556,7 @@ impl Vault {
                     totp_enabled: item.totp_enabled,
                     totp_period: item.totp_period,
                     tags: item.tags,
+                    urls: full.urls,
                 });
             }
         }
@@ -1855,6 +1862,13 @@ impl Vault {
     }
 
     pub fn totp_now(&self, account_id: &str) -> Result<TotpNowResult, String> {
+        self.totp_now_wait(account_id, 0)
+    }
+
+    /// 带最低剩余秒数保证的当前码：剩余不足 min_remaining 时等到下一窗口
+    /// 边界再取新码（最多等一个周期），min_remaining=0 立即返回（旧行为）。
+    /// 同步阻塞由调用方控制：bridge 的 MCP "totp" 命令显式传参，前端命令不传。
+    pub fn totp_now_wait(&self, account_id: &str, min_remaining: u64) -> Result<TotpNowResult, String> {
         let totp_enc: Option<Vec<u8>> = {
             let mut stmt = self
                 .conn
@@ -1864,13 +1878,225 @@ impl Vault {
         };
         let blob = totp_enc.ok_or_else(|| "该账号未配置 TOTP".to_string())?;
         let p: TotpParams = self.unseal_json(&blob)?;
-        let now_secs = now() as u64;
-        let code = totp::generate(&p, now_secs)?;
-        let remaining = p.period - now_secs % p.period;
-        Ok(TotpNowResult { code, remaining })
+        let (code, remaining) = totp::generate_wait(&p, min_remaining)?;
+        let expires_at = (now() + remaining as i64).into();
+        Ok(TotpNowResult { code, remaining, expires_at })
     }
 
     // ---------- 导出 / 导入 ----------
+
+    /// PBKDF2-HMAC-SHA256（RFC 2898）。与独立版扩展 WebCrypto 参数一致：
+    /// SHA-256 / 150k / 256bit。hmac crate 无内置 pbkdf2，手写迭代（Mac 支持带中间态 Clone）。
+    fn pbkdf2_sha256_ext(&self, password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+        use hmac::{Hmac, Mac};
+        use sha2::Sha256;
+        type HmacSha256 = Hmac<Sha256>;
+        let base = HmacSha256::new_from_slice(password).expect("HMAC 接受任意长度密钥");
+        let mut mac = base.clone();
+        mac.update(salt);
+        mac.update(&1u32.to_be_bytes());
+        let mut u = mac.finalize().into_bytes();
+        let mut acc = u;
+        for _ in 1..iterations {
+            let mut mac = base.clone();
+            mac.update(&u);
+            u = mac.finalize().into_bytes();
+            for (a, b) in acc.iter_mut().zip(u.iter()) {
+                *a ^= *b;
+            }
+        }
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&acc);
+        out
+    }
+
+    /// 单字段加密（扩展端形态：{iv: b64, ct: b64}；空字符串 → null）
+    fn enc_field_ext(&self, key: &aes_gcm::Aes256Gcm, text: &str) -> Result<serde_json::Value, String> {
+        use aes_gcm::aead::Aead;
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD as B64;
+        if text.is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        let mut iv = [0u8; crypto::NONCE_LEN];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut iv);
+        let ct = key
+            .encrypt(aes_gcm::Nonce::from_slice(&iv), text.as_bytes())
+            .map_err(|_| "字段加密失败".to_string())?;
+        Ok(serde_json::json!({ "iv": B64.encode(iv), "ct": B64.encode(ct) }))
+    }
+
+    /// 导出「扩展导入包」（scrinova-ext v1）：全量账号（含回收站）以 PBKDF2-SHA256(150k)
+    /// 派生密钥做字段级 AES-256-GCM。格式与独立版扩展 core/vault.js 的 importBundle
+    /// 逐字段对齐（同 id 账号 updated_at 新者胜的合并语义由扩展端负责）。
+    /// 返回导出的账号条数。
+    pub fn export_extension_bundle(&self, path: &str, password: &str) -> Result<u32, String> {
+        use aes_gcm::{Aes256Gcm, aead::KeyInit};
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD as B64;
+
+        if password.is_empty() {
+            return Err("导入包密码不能为空".into());
+        }
+        const ITER: u32 = 150_000;
+
+        // 1. 解密全量账号（含回收站）+ 行级 sort_order / deleted_at
+        struct Plain {
+            full: AccountFull,
+            sort_order: i64,
+            deleted_at: i64,
+        }
+        let mut plains: Vec<Plain> = Vec::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare(
+                    "SELECT id, title_enc, username_enc, password_enc, totp_enc, urls_enc, tags_enc, notes_enc, custom_fields_enc, dev, favorite, pw_history_enc, clone_src, updated_at, sort_order, is_deleted, deleted_at FROM accounts",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, Option<Vec<u8>>>(2)?,
+                        r.get::<_, Option<Vec<u8>>>(3)?,
+                        r.get::<_, Option<Vec<u8>>>(4)?,
+                        r.get::<_, Option<Vec<u8>>>(5)?,
+                        r.get::<_, Option<Vec<u8>>>(6)?,
+                        r.get::<_, Option<Vec<u8>>>(7)?,
+                        r.get::<_, Option<Vec<u8>>>(8)?,
+                        r.get::<_, i64>(9)?,
+                        r.get::<_, i64>(10)?,
+                        r.get::<_, Option<Vec<u8>>>(11)?,
+                        r.get::<_, Option<String>>(12)?,
+                        r.get::<_, i64>(13)?,
+                        r.get::<_, i64>(14)?,
+                        r.get::<_, i64>(15)?,
+                        r.get::<_, Option<i64>>(16)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (id, title_enc, username_enc, password_enc, totp_enc, urls_enc, tags_enc, notes_enc, _cf_enc, dev, favorite, _hist_enc, clone_src, updated_at, sort_order, is_deleted, deleted_at) =
+                    row.map_err(|e| e.to_string())?;
+                let title = self.unseal_str(&title_enc)?;
+                let username = self.unseal_opt_str(&username_enc)?.unwrap_or_default();
+                let password = self.unseal_opt_str(&password_enc)?.unwrap_or_default();
+                let urls = match urls_enc {
+                    None => Vec::new(),
+                    Some(b) => self.unseal_json(&b)?,
+                };
+                let totp = match totp_enc {
+                    None => None,
+                    Some(b) => Some(self.unseal_json::<TotpParams>(&b)?),
+                };
+                let notes = self.unseal_opt_str(&notes_enc)?.unwrap_or_default();
+                let tags = match tags_enc {
+                    None => Vec::new(),
+                    Some(b) => self.unseal_json(&b)?,
+                };
+                let full = AccountFull {
+                    id: Some(id),
+                    title,
+                    username,
+                    password,
+                    urls,
+                    totp,
+                    notes,
+                    custom_fields: Vec::new(),
+                    tags,
+                    dev: dev != 0,
+                    favorite: favorite != 0,
+                    clone_src,
+                    pw_history: Vec::new(),
+                    updated_at: Some(updated_at),
+                };
+                let deleted_at = if is_deleted != 0 { deleted_at.unwrap_or(0) } else { 0 };
+                plains.push(Plain { full, sort_order, deleted_at });
+            }
+        }
+
+        // 2. PBKDF2 双派生（encKey + verify）+ 字段级加密
+        let mut salt = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+        let key_bytes = self.pbkdf2_sha256_ext(password.as_bytes(), &salt, ITER);
+        let key = Aes256Gcm::new_from_slice(&key_bytes).map_err(|_| "密钥派生失败".to_string())?;
+        let mut verify_salt = salt;
+        for b in verify_salt.iter_mut() {
+            *b ^= 0xff;
+        }
+        let verify = self.pbkdf2_sha256_ext(password.as_bytes(), &verify_salt, ITER);
+
+        // 3. 组装 scrinova-ext v1 JSON（敏感字段密文，label/urls/tags/favorite/dev 明文）
+        let mut count = 0u32;
+        let mut accounts_json: Vec<serde_json::Value> = Vec::with_capacity(plains.len());
+        for p in &plains {
+            let a = &p.full;
+            let username_enc = self.enc_field_ext(&key, &a.username)?;
+            let password_enc = self.enc_field_ext(&key, &a.password)?;
+            let notes_enc = self.enc_field_ext(&key, &a.notes)?;
+            let totp_json = match &a.totp {
+                Some(t) => {
+                    let secret = self.enc_field_ext(&key, &t.secret)?;
+                    serde_json::json!({
+                        "secret": secret,
+                        "digits": t.digits,
+                        "period": t.period,
+                        "algorithm": t.algorithm,
+                    })
+                }
+                None => serde_json::Value::Null,
+            };
+            accounts_json.push(serde_json::json!({
+                "id": a.id,
+                "label": a.title,
+                "username": username_enc,
+                "password": password_enc,
+                "urls": a.urls.iter().map(|u| serde_json::json!({ "label": u.label, "url": u.url })).collect::<Vec<_>>(),
+                "notes": notes_enc,
+                "tags": a.tags,
+                "favorite": a.favorite,
+                "dev": a.dev,
+                "sort_order": p.sort_order,
+                "deleted_at": p.deleted_at,
+                "updated_at": a.updated_at.unwrap_or(0),
+                "totp": totp_json,
+            }));
+            count += 1;
+        }
+
+        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+        // 4. 随行已抓取的站点图标（桌面磁盘/内存缓存 → 扩展端显示对齐桌面）：
+        //    浏览器扩展无法关闭证书校验，内网自签站点扩展端永远抓不到，
+        //    导入包中转是唯一通路（favicon.rs cached_icon，键 = host[:port]）
+        let mut favicons = serde_json::Map::new();
+        let mut seen_hosts = std::collections::HashSet::new();
+        for p in &plains {
+            for u in &p.full.urls {
+                if let Some(hp) = crate::favicon::host_port_of(&u.url) {
+                    if seen_hosts.insert(hp.clone()) {
+                        if let Some(d) = crate::favicon::cached_icon(&hp) {
+                            favicons.insert(hp, serde_json::Value::String(d));
+                        }
+                    }
+                }
+            }
+        }
+        let payload = serde_json::json!({
+            "format": "scrinova-ext",
+            "v": 1,
+            "kdf": { "name": "PBKDF2", "hash": "SHA-256", "iterations": ITER },
+            "salt": B64.encode(salt),
+            "verify_hash": B64.encode(verify),
+            "exported_at": now_ms,
+            "accounts": accounts_json,
+            "favicons": favicons,
+        });
+        let text = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| format!("写入导出文件失败: {e}"))?;
+        Ok(count)
+    }
 
     pub fn export(&self, path: &str, password: Option<String>, include_secrets: bool) -> Result<(), String> {
         let bytes = self.export_bytes(password, include_secrets)?;
@@ -2109,5 +2335,53 @@ impl Vault {
         self.migrate_v3_if_needed()?;
         self.migrate_v4_if_needed()?;
         Ok(())
+    }
+}
+
+// ---------- 搜索分词（纯函数，供 search 与单测复用） ----------
+
+/// 查询分词：按空白切分 + 小写折叠。空查询返回空 Vec。
+fn split_query(query: &str) -> Vec<String> {
+    query.split_whitespace().map(|w| w.to_lowercase()).collect()
+}
+
+/// 多词 AND 判定：每个词至少命中一份干草堆，全部词命中才返回 true。
+/// 空词组恒不命中（调用方已挡空查询）。
+fn query_matches(needles: &[String], haystacks: &[String]) -> bool {
+    !needles.is_empty()
+        && needles
+            .iter()
+            .all(|n| haystacks.iter().any(|h| h.contains(n)))
+}
+
+#[cfg(test)]
+mod search_query_tests {
+    use super::*;
+
+    #[test]
+    fn split_query_trims_and_folds_case() {
+        assert_eq!(
+            split_query("  V6   SIT "),
+            vec!["v6".to_string(), "sit".to_string()]
+        );
+        assert!(split_query("   ").is_empty());
+        assert!(split_query("").is_empty());
+    }
+
+    #[test]
+    fn multi_word_requires_all_terms_across_fields() {
+        // "V6 sit"：v6 在标题、sit 在标签「SIT环境」（小写折叠后命中）→ AND 命中
+        let haystacks = vec!["v6".into(), "xiongzp@chinagdn.com".into(), "sit环境".into()];
+        assert!(query_matches(&split_query("V6 sit"), &haystacks));
+        // 缺一个词即不命中
+        assert!(!query_matches(&split_query("V6 prod"), &haystacks));
+    }
+
+    #[test]
+    fn substring_and_single_word_behave_like_before() {
+        let haystacks = vec!["v6".into(), "192.168.60.221".into()];
+        assert!(query_matches(&split_query("60.221"), &haystacks));
+        assert!(!query_matches(&split_query("v7"), &haystacks));
+        assert!(!query_matches(&[], &haystacks));
     }
 }

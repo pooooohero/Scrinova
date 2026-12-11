@@ -92,6 +92,41 @@ pub fn init_cache_dir(data_dir: &Path) {
     let _ = cache_dir().set(d);
 }
 
+/// 与抓取一致的 host[:port] 解析（去凭证、小写、去尾点）；解析失败返回 None。
+/// 导出扩展包时用它对齐账号 URL 与图标缓存键。
+pub fn host_port_of(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    let rest = match s.split_once("://") {
+        Some((_, r)) => r,
+        None => s,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?.trim();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => (h, Some(p)),
+        _ => (authority, None),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some(match port {
+        Some(p) => format!("{host}:{p}"),
+        None => host,
+    })
+}
+
+/// 已抓到的站点图标（hostPort → dataUrl）。导出扩展包时随行——浏览器扩展
+/// 无法关闭证书校验，内网自签站点在扩展端永远抓不到，桌面中转是唯一通路。
+pub fn cached_icon(host_port: &str) -> Option<String> {
+    if let Ok(c) = mem().lock() {
+        if let Some(Some(d)) = c.get(host_port) {
+            return Some(d.clone());
+        }
+    }
+    disk_get(host_port).and_then(|hit| hit)
+}
+
 /// 清空内存 + 磁盘缓存（设置里的「清除图标缓存」）
 pub fn clear_cache() -> Result<usize, String> {
     let mut n = 0;

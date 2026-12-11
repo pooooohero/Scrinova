@@ -7,7 +7,6 @@ import Icon from './Icon.vue'
 
 const mode = computed(() => store.transfer)
 const isExport = computed(() => mode.value === 'export')
-const isBrowser = computed(() => mode.value === 'browser')
 
 const password = ref('')
 const confirm = ref('')
@@ -39,12 +38,10 @@ async function pickSavePath() {
 
 async function pickOpenPath() {
   const path = await open({
-    title: isBrowser.value ? '选择浏览器导出的 CSV' : '选择导入的备份文件',
+    title: '选择导入的备份文件',
     multiple: false,
-    filters: isBrowser.value
-      ? [{ name: 'CSV 文件', extensions: ['csv'] }]
-      : // knest 是旧版备份后缀，保留只为兼容老文件
-        [{ name: 'Scrinova 备份', extensions: ['svault', 'knest', 'json'] }],
+    // knest 是旧版备份后缀，保留只为兼容老文件
+    filters: [{ name: 'Scrinova 备份', extensions: ['svault', 'knest', 'json'] }],
   })
   if (typeof path === 'string') filePath.value = path
 }
@@ -53,7 +50,6 @@ const pwMismatch = computed(() => isExport.value && usePassword.value && passwor
 
 const canSubmit = computed(() => {
   if (busy.value) return false
-  if (isBrowser.value) return !!filePath.value
   if (isExport.value) {
     return !!filePath.value && (!usePassword.value || (password.value.length >= 8 && !pwMismatch.value))
   }
@@ -68,10 +64,6 @@ async function submit() {
     if (isExport.value) {
       await api.exportVault(filePath.value, usePassword.value ? password.value : null, includeSecrets.value)
       actions.toast('备份已导出')
-    } else if (isBrowser.value) {
-      const n = await api.importBrowserCsv(filePath.value)
-      await actions.reload()
-      actions.toast(`已从浏览器导入 ${n} 个账号`)
     } else {
       await api.importVault(filePath.value, password.value)
       store.view = 'all'
@@ -94,7 +86,7 @@ async function submit() {
   <div class="modal-mask">
     <div class="modal-card modal-card--narrow">
       <div class="modal-card__head">
-        <h3 class="modal-card__title">{{ isExport ? '导出备份' : isBrowser ? '浏览器导入' : '导入备份' }}</h3>
+        <h3 class="modal-card__title">{{ isExport ? '导出备份' : '导入备份' }}</h3>
         <button class="icon-btn" @click="store.transfer = null">
           <Icon name="x" :size="16" />
         </button>
@@ -106,14 +98,7 @@ async function submit() {
           <button class="btn" @click="isExport ? pickSavePath() : pickOpenPath()">浏览…</button>
         </div>
 
-        <div class="notice" v-if="isBrowser">
-          <Icon name="download" :size="14" />
-          <div class="notice__body">
-            <p>支持 Chrome / Edge / Firefox / LastPass 导出的密码 CSV。导入为普通账号（单地址、无标签），<strong>不会覆盖现有数据</strong>，可重复导入。</p>
-          </div>
-        </div>
-
-        <div class="notice" v-else-if="isExport">
+        <div class="notice" v-if="isExport">
           <Icon name="shield" :size="14" />
           <div class="notice__body">
             <p>备份为加密的完整保险库（.svault），可整机迁移。</p>
@@ -128,7 +113,7 @@ async function submit() {
           </div>
         </div>
 
-        <template v-if="!isBrowser && (isExport ? usePassword : true)">
+        <template v-if="isExport ? usePassword : true">
           <div class="field">
             <label class="field__label">{{ isExport ? '备份口令（至少 8 位）' : '备份口令 *' }}</label>
             <input v-model="password" type="password" class="field__input" autocomplete="off" />
@@ -140,7 +125,7 @@ async function submit() {
           </div>
         </template>
 
-        <div class="notice notice--warn" v-if="!isExport && !isBrowser">
+        <div class="notice notice--warn" v-if="!isExport">
           <Icon name="alert" :size="14" />
           <p>导入将<strong>替换当前全部数据</strong>，请确认已备份现有内容。</p>
         </div>

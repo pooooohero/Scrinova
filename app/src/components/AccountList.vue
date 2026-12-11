@@ -27,17 +27,109 @@ const scopeSub = computed(() => {
   return ''
 })
 
-/** 「全部项目」按是否开发账号分成两类；其余视图平铺 */
-const sections = computed(() => {
-  const list = visibleAccounts.value
-  if (store.view !== 'all') return [{ key: 'all', title: '', items: list }]
-  const normal = list.filter((a) => !a.dev)
-  const dev = list.filter((a) => a.dev)
-  const out: { key: string; title: string; items: AccountListItem[] }[] = []
-  if (normal.length) out.push({ key: 'normal', title: '应用账号', items: normal })
-  if (dev.length) out.push({ key: 'dev', title: '开发账号', items: dev })
-  return out
+interface Sec {
+  key: string
+  title: string
+  /** 分组头色条颜色（.tag 形态，与行内徽章一致）；缺省用中性灰 */
+  dot?: string
+  /** 分组头是否显示计数（标签组不显示） */
+  count?: boolean
+  items: AccountListItem[]
+}
+
+/** 应用视图下「按标签分组」开关是否生效（仅应用视图有此形态） */
+const appGrouped = computed(() => store.view === 'app' && !!store.selectedApp && store.appGroupByTag)
+
+/**
+ * 标签视图按应用分组是否生效：开关打开且当前标签下账号来自 ≥2 个不同应用
+ * （与 appGrouped 同一个形态开关；单应用平铺，无组头意义）。
+ */
+const tagGroupedActive = computed(() => {
+  if (store.view !== 'tag' || !store.selectedTag || !store.appGroupByTag) return false
+  const apps = new Set(visibleAccounts.value.map((a) => a.title.trim() || '未命名'))
+  return apps.size >= 2
 })
+
+/**
+ * 列表分组。「全部项目」按开发账号分两类；
+ * 应用视图在开关打开且出现 ≥2 个不同标签时按标签分组（账号归入第一个标签的组，
+ * 无标签归「未分组」置底）；标签视图在开关打开且账号来自 ≥2 个应用时按应用分组；
+ * 其余情况平铺单组。
+ * 组间顺序 = 组内最靠前账号在现有排序（收藏置顶 + 手动排序）中的位置，不引入新的排序状态。
+ */
+const sections = computed<Sec[]>(() => {
+  const list = visibleAccounts.value
+  if (store.view === 'all') {
+    const normal = list.filter((a) => !a.dev)
+    const dev = list.filter((a) => a.dev)
+    const out: Sec[] = []
+    if (normal.length) out.push({ key: 'normal', title: '应用账号', dot: tagColor('应用账号'), count: true, items: normal })
+    if (dev.length) out.push({ key: 'dev', title: '开发账号', dot: tagColor('开发账号'), count: true, items: dev })
+    return out
+  }
+  if (store.view === 'tag' && tagGroupedActive.value) {
+    // 按应用名分组（组头已标明应用，行内主行随之改显账号名）
+    const buckets = new Map<string, AccountListItem[]>()
+    for (const a of list) {
+      const k = a.title.trim() || '未命名'
+      const arr = buckets.get(k)
+      if (arr) arr.push(a)
+      else buckets.set(k, [a])
+    }
+    if (buckets.size >= 2) {
+      const firstIdx = new Map<string, number>()
+      list.forEach((a, i) => {
+        const k = a.title.trim() || '未命名'
+        if (!firstIdx.has(k)) firstIdx.set(k, i)
+      })
+      return [...buckets.keys()]
+        .sort((x, y) => (firstIdx.get(x) ?? 0) - (firstIdx.get(y) ?? 0))
+        .map((k) => ({ key: k, title: k, dot: tagColor(k), items: buckets.get(k)! }))
+    }
+  }
+  if (appGrouped.value) {
+    const buckets = new Map<string, AccountListItem[]>()
+    for (const a of list) {
+      const k = a.tags[0] ?? ''
+      const arr = buckets.get(k)
+      if (arr) arr.push(a)
+      else buckets.set(k, [a])
+    }
+    if (buckets.size >= 2) {
+      const firstIdx = new Map<string, number>()
+      list.forEach((a, i) => {
+        const k = a.tags[0] ?? ''
+        if (!firstIdx.has(k)) firstIdx.set(k, i)
+      })
+      const tagKeys = [...buckets.keys()]
+        .filter((k) => k !== '')
+        .sort((x, y) => (firstIdx.get(x) ?? 0) - (firstIdx.get(y) ?? 0))
+      const out: Sec[] = tagKeys.map((k) => ({
+        key: k,
+        title: k,
+        dot: tagColor(k),
+        items: buckets.get(k)!,
+      }))
+      const untagged = buckets.get('')
+      if (untagged)
+        out.push({ key: 'untagged', title: '未分组', dot: 'var(--label-3)', items: untagged })
+      return out
+    }
+  }
+  return [{ key: 'all', title: '', items: list }]
+})
+
+/**
+ * 应用视图副标题 = 标签（色条 .tag 形态，与分组头/侧栏/详情统一）；
+ * 分组模式下排除与组头重复的组标签。行结构统一两行制，
+ * 右侧徽章区不再放标签（只留 TOTP）。非应用视图返回空（副标题用纯文本）。
+ */
+function subTags(item: AccountListItem, sec: Sec): string[] {
+  if (!isAppScope.value) return []
+  if (appGrouped.value && sec.key !== 'untagged' && item.tags[0] === sec.key)
+    return item.tags.slice(1)
+  return item.tags
+}
 
 /**
  * 作用域标识（视图 + 应用名 + 标签）。
@@ -53,13 +145,29 @@ const scopeKey = computed(
 
 /** 应用作用域下主行显示账号（用户名），全局视图下显示应用名 */
 const isAppScope = computed(() => store.view === 'app' && !!store.selectedApp)
-function rowTitle(item: AccountListItem): string {
+function rowTitle(item: AccountListItem, sec: Sec): string {
   if (isAppScope.value) return item.username || '（未填账号）'
+  // 标签视图按应用分组时，应用名已在组头，主行改显账号名（避免重复）
+  if (store.view === 'tag' && sec.title) return item.username || '（未填账号）'
   return item.title
 }
-function rowSub(item: AccountListItem): string {
-  if (isAppScope.value) return item.tags.length ? item.tags.join(' · ') : item.title
+function rowSub(item: AccountListItem, sec: Sec): string {
+  // 应用视图：副标题 = 非组标签灰字（· 分隔，有额外信息才显示，无则单行——
+  // 应用名页头已有、组头已标标签，不再兜底重复）。标签只以灰字元数据呈现，色条统一保留给分组头。
+  if (isAppScope.value) {
+    const tags = subTags(item, sec)
+    return tags.length ? tags.join(' · ') : ''
+  }
+  // 标签视图分组时应用名已在组头，副标题空（单行）
+  if (store.view === 'tag' && sec.title) return ''
   return item.username || '—'
+}
+
+/** 行内右侧标签：标签视图下当前选中标签已在页头标明，行内不再重复 */
+function badgeTags(item: AccountListItem): string[] {
+  if (store.view === 'tag' && store.selectedTag)
+    return item.tags.filter((t) => t !== store.selectedTag)
+  return item.tags
 }
 
 function newAccount() {
@@ -206,9 +314,10 @@ function openRowMenu(e: MouseEvent, item: AccountListItem) {
 }
 
 // ---------- 拖拽手动排序 ----------
-// 列表顺序 = 收藏置顶 + 用户手动排列（accounts.sort_order 持久化），拖拽随时可用
+// 列表顺序 = 收藏置顶 + 用户手动排列（accounts.sort_order 持久化），拖拽随时可用。
+// 标签分组模式下只允许组内拖拽（分组由标签派生，跨组拖拽改变不了组归属，直接忽略）。
 
-const dragId = ref<string | null>(null)
+const dragItem = ref<AccountListItem | null>(null)
 const dragOverId = ref<string | null>(null)
 /** 拖拽结束时刻：短暂抑制 click，防止松手瞬间误开详情 */
 let dragEndAt = 0
@@ -216,13 +325,24 @@ let dragEndAt = 0
 /** 仅无搜索词时可拖（搜索过滤下拖拽语义混乱） */
 const canDrag = computed(() => !store.searchText.trim())
 
+/** 行当前所属组 key（与 sections 实际分组状态一致）；未分组返回 null → 不限制。
+ *  「全部项目」的固定分组不限制拖拽；应用/标签视图的开关分组只允许组内拖拽。 */
+function groupKeyOf(item: AccountListItem): string | null {
+  if (store.view !== 'app' && store.view !== 'tag') return null
+  if (sections.value.length <= 1) return null
+  for (const sec of sections.value) {
+    if (sec.items.some((a) => a.id === item.id)) return sec.key
+  }
+  return null
+}
+
 function onRowClick(item: AccountListItem) {
   if (Date.now() - dragEndAt < 300) return
   actions.openAccount(item.id)
 }
 
 function onDragStart(e: DragEvent, item: AccountListItem) {
-  dragId.value = item.id
+  dragItem.value = item
   if (e.dataTransfer) {
     e.dataTransfer.effectAllowed = 'move'
     // Firefox 需要 setData 才会启动拖拽
@@ -231,7 +351,9 @@ function onDragStart(e: DragEvent, item: AccountListItem) {
 }
 
 function onDragOver(e: DragEvent, item: AccountListItem) {
-  if (!dragId.value || dragId.value === item.id) return
+  if (!dragItem.value || dragItem.value.id === item.id) return
+  // 分组模式下跨组不给放置指示、松手也不生效
+  if (groupKeyOf(dragItem.value) !== groupKeyOf(item)) return
   e.preventDefault()
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
   dragOverId.value = item.id
@@ -239,22 +361,23 @@ function onDragOver(e: DragEvent, item: AccountListItem) {
 
 function onDrop(e: DragEvent, item: AccountListItem) {
   e.preventDefault()
-  const from = dragId.value
-  dragId.value = null
+  const from = dragItem.value
+  dragItem.value = null
   dragOverId.value = null
-  if (!from || from === item.id) return
+  if (!from || from.id === item.id) return
+  if (groupKeyOf(from) !== groupKeyOf(item)) return
   // 在全量列表上把拖拽项挪到目标位置，整体持久化
   const ids = store.accounts.map((a) => a.id)
-  const fromIdx = ids.indexOf(from)
+  const fromIdx = ids.indexOf(from.id)
   const toIdx = ids.indexOf(item.id)
   if (fromIdx < 0 || toIdx < 0) return
   ids.splice(fromIdx, 1)
-  ids.splice(toIdx, 0, from)
+  ids.splice(toIdx, 0, from.id)
   actions.reorderAccounts(ids)
 }
 
 function onDragEnd() {
-  dragId.value = null
+  dragItem.value = null
   dragOverId.value = null
   dragEndAt = Date.now()
 }
@@ -272,6 +395,8 @@ async function openFirst(item: AccountListItem) {
       return
     }
     await openUrl(normalizeUrl(target))
+    // 「打开并填充」交接：120s 内扩展首次匹配即只填该账号（剪贴板兜底保留）
+    if (full.id) api.setDesktopPendingFill(full.id).catch(() => {})
     if (full.username) {
       await actions.copyPlain(full.username, '账号')
       if (full.password) {
@@ -312,7 +437,11 @@ function totpRemain(item: AccountListItem): number {
 
 <template>
   <div class="aclist">
-    <header class="aclist__header" @contextmenu.self.prevent="blankMenu($event)">
+    <header
+      class="aclist__header"
+      @click.self="actions.closeDetail()"
+      @contextmenu.self.prevent="blankMenu($event)"
+    >
       <h2 class="aclist__title t-page">{{ scopeTitle }}</h2>
       <span class="aclist__count t-sub" v-if="scopeSub">{{ scopeSub }}</span>
       <span class="aclist__count t-sub" v-else-if="visibleAccounts.length">
@@ -326,6 +455,17 @@ function totpRemain(item: AccountListItem): number {
         <button class="aclist__op" title="导入分享" @click="store.shareImportOpen = true">
           <Icon name="share" :size="15" />
         </button>
+        <template v-if="store.view === 'app' || store.view === 'tag'">
+          <span class="aclist__op-divider"></span>
+          <button
+            class="aclist__op"
+            :class="{ 'aclist__op--active': store.appGroupByTag }"
+            :title="store.view === 'app' ? '按标签分组' : '按应用分组'"
+            @click="actions.toggleAppGroupByTag()"
+          >
+            <Icon name="list" :size="15" />
+          </button>
+        </template>
       </div>
     </header>
 
@@ -336,9 +476,15 @@ function totpRemain(item: AccountListItem): number {
       @contextmenu.self.prevent="blankMenu($event)"
     >
       <template v-for="sec in sections" :key="scopeKey + sec.key">
-        <div class="aclist__sec-head" v-if="sec.title">
-          {{ sec.title }}
-          <span class="aclist__sec-count">{{ sec.items.length }}</span>
+        <div
+          class="aclist__sec-head"
+          v-if="sec.title"
+          @click.self="actions.closeDetail()"
+        >
+          <span class="tag" :style="{ '--tag-c': sec.dot ?? 'var(--label-3)' }">
+            <span class="tag__name">{{ sec.title }}</span>
+          </span>
+          <span class="aclist__sec-count" v-if="sec.count">{{ sec.items.length }}</span>
         </div>
         <!-- TransitionGroup：拖拽重排时对位移做 FLIP 动画 -->
         <TransitionGroup tag="div" name="row" class="aclist__sec">
@@ -348,8 +494,8 @@ function totpRemain(item: AccountListItem): number {
             class="acct-row"
             :class="{
               'acct-row--open': store.detail?.id === item.id,
-              'acct-row--dragging': dragId === item.id,
-              'acct-row--drop-above': dragOverId === item.id && dragId !== item.id,
+              'acct-row--dragging': dragItem?.id === item.id,
+              'acct-row--drop-above': dragOverId === item.id && dragItem?.id !== item.id,
             }"
             :draggable="canDrag"
             @click="onRowClick(item)"
@@ -369,20 +515,23 @@ function totpRemain(item: AccountListItem): number {
         <span class="acct-row__main">
           <span class="acct-row__name">
             <Icon class="acct-row__fav" name="star" :size="11" :filled="true" v-if="item.favorite" />
-            {{ rowTitle(item) }}
+            {{ rowTitle(item, sec) }}
           </span>
-          <span class="acct-row__sub">{{ rowSub(item) }}</span>
+          <span class="acct-row__sub" v-if="rowSub(item, sec)">{{ rowSub(item, sec) }}</span>
         </span>
-        <span class="acct-row__badges">
-          <span
-            class="tag"
-            v-for="t in item.tags.slice(0, 3)"
-            :key="t"
-            :style="{ '--tag-c': tagColor(t) }"
-          >
-            <span class="tag__name">{{ t }}</span>
-          </span>
-          <span class="tag-count" v-if="item.tags.length > 3">+{{ item.tags.length - 3 }}</span>
+        <span class="acct-row__badges" v-if="store.view !== 'app' || item.totp_enabled">
+          <template v-if="store.view !== 'app'">
+            <!-- 全部项目：标签用色条形态（与侧栏/组头一致）；标签视图保持灰字（过滤当前标签后的其它标签） -->
+            <span
+              v-for="t in badgeTags(item).slice(0, 3)"
+              :key="t"
+              :class="store.view === 'all' ? 'tag' : 'acct-row__tagtxt'"
+              :style="store.view === 'all' ? { '--tag-c': tagColor(t) } : undefined"
+            >{{ t }}</span>
+            <span class="tag-count" v-if="badgeTags(item).length > 3">
+              +{{ badgeTags(item).length - 3 }}
+            </span>
+          </template>
           <span
             class="totp-badge"
             v-if="item.totp_enabled"
@@ -420,11 +569,25 @@ function totpRemain(item: AccountListItem): number {
 }
 
 .aclist__header {
+  position: relative;
   flex: none;
   display: flex;
   align-items: baseline;
   gap: 10px;
   padding: 16px 20px 10px;
+}
+
+/* 顶部渐隐遮罩：行滚入页头下沿时柔和淡出（层级低于 sticky 组头，pointer-events 穿透） */
+.aclist__header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+  background: linear-gradient(var(--content-bg), transparent);
+  pointer-events: none;
+  z-index: 4;
 }
 
 .aclist__title {
@@ -449,26 +612,24 @@ function totpRemain(item: AccountListItem): number {
   flex-direction: column;
 }
 
+/* 组头：sticky 吸顶；组间靠加大留白区隔（用户定稿：不加 hairline 线） */
 .aclist__sec-head {
   position: sticky;
   top: 0;
   z-index: 5;
-  padding: 12px 10px 5px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--label-2);
-  background: var(--content-bg);
-}
-
-.aclist__sec-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 14px 12px 6px;
+  padding: 16px 12px 6px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.4px;
   color: var(--label-3);
+  background: var(--content-bg);
+}
+
+.aclist__sec-head:first-child {
+  padding-top: 4px;
 }
 
 .aclist__sec-count {
@@ -554,35 +715,50 @@ function totpRemain(item: AccountListItem): number {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   max-width: 46%;
   overflow: hidden;
 }
 
-/* 标签形态由全局 .tag 统一提供（3px 色条 + 灰字），这里只管行内尺寸 */
-.acct-row__badges .tag {
+/* 标签视图：纯灰字元数据（全部项目视图改用下方色条形态），超宽截断 */
+.acct-row__tagtxt {
   flex: none;
-  font-size: 11px;
   max-width: 92px;
+  font-size: 11px;
+  color: var(--label-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+/* 全部项目行内标签：色条形态与侧栏一致，按行内尺寸收紧 */
+.acct-row__badges .tag {
+  flex: none;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.acct-row__badges .tag::before {
+  height: 9px;
+}
+
+/* TOTP 徽章轻量化：常驻灰字（与元数据同层级），仅临近过期转红——状态只在异常时强调 */
 .totp-badge {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--ok);
-  background: rgba(52, 199, 89, 0.12);
-  border-radius: 999px;
-  padding: 1px 7px;
+  font-size: 11px;
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.3s;
 }
 
 /* 最后 5 秒转 danger 红（用户定稿：全局统一 danger，不用 warning 橙） */
 .totp-badge--urgent {
   color: var(--danger);
-  background: var(--danger-tint);
+  font-weight: 600;
 }
 
 /* 行操作已全部收进右键菜单：行内不再有悬浮按钮 */
@@ -622,6 +798,12 @@ function totpRemain(item: AccountListItem): number {
 }
 
 .aclist__op:hover {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+/* 开关型按钮的激活态（如应用视图「按标签分组」） */
+.aclist__op--active {
   background: var(--accent-tint);
   color: var(--accent);
 }

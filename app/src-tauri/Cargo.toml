@@ -1,6 +1,6 @@
 [package]
 name = "scrinova"
-version = "1.0.1"
+version = "1.0.2"
 description = "Scrinova 密码管理器"
 authors = ["Scrinova"]
 edition = "2021"
@@ -15,6 +15,11 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [[bin]]
 name = "scrinova-host"
 path = "src/bin/scrinova-host.rs"
+
+# MCP Server（AI 客户端 ↔ Scrinova 的 stdio JSON-RPC，代理到 bridge 管道；参考 dbx-mcp 架构）
+[[bin]]
+name = "scrinova-mcp"
+path = "src/bin/scrinova-mcp.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

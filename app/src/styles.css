@@ -291,22 +291,6 @@ input[type="checkbox"]:checked {
     center / 10px 10px no-repeat;
 }
 
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--hairline-strong);
-  border-radius: 5px;
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
-
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -316,6 +300,12 @@ input[type="checkbox"]:checked {
   border-radius: 6px;
   color: var(--label-2);
   flex: none;
+  transition: color 0.15s;
+}
+
+/* 复制成功闪现 √（copyWithFlash 置位 800ms） */
+.icon-btn--copied {
+  color: var(--ok) !important;
 }
 
 .icon-btn:hover {
@@ -462,6 +452,8 @@ input[type="checkbox"]:checked {
   align-items: center;
   justify-content: center;
   z-index: 200;
+  /* 进场动画（纯 CSS，挂载自动播放；prefers-reduced-motion 全局块自动降级） */
+  animation: modal-fade 0.18s ease-out;
 }
 
 .modal-card {
@@ -475,6 +467,20 @@ input[type="checkbox"]:checked {
   border: 1px solid var(--hairline);
   box-shadow: var(--modal-shadow);
   overflow: hidden;
+  animation: modal-pop 0.18s ease-out;
+}
+
+@keyframes modal-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes modal-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
 }
 
 .modal-card__head {
@@ -546,15 +552,16 @@ input[type="checkbox"]:checked {
   transform: translateY(-8px);
 }
 
-/* ---------- 全局滚动条（WebView2 默认悬浮式不可见，这里显式画出来） ---------- */
+/* ---------- 全局滚动条（WebView2 默认悬浮式不可见，这里显式画出来；
+   标准属性优先于 ::-webkit-scrollbar 生效——两处颜色必须同步加深） ---------- */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--hairline-strong) transparent;
+  scrollbar-color: color-mix(in srgb, var(--label) 32%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 *::-webkit-scrollbar-track {
@@ -562,12 +569,12 @@ input[type="checkbox"]:checked {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: var(--hairline-strong);
-  border-radius: 4px;
+  background: color-mix(in srgb, var(--label) 32%, transparent);
+  border-radius: 3px;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: var(--label-3);
+  background: color-mix(in srgb, var(--label) 55%, transparent);
 }
 
 *::-webkit-scrollbar-corner {

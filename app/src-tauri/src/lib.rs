@@ -8,7 +8,7 @@ pub mod totp;
 mod pwned;
 mod update;
 mod vault;
-mod webdav;
+pub mod webdav;
 
 use std::sync::Mutex;
 use tauri::{
@@ -531,6 +531,8 @@ pub fn run() {
             commands::install_native_host,
             commands::native_host_status,
             commands::export_vault,
+            commands::export_extension_bundle,
+            commands::set_desktop_pending_fill,
             commands::import_vault,
             commands::webdav_test,
             commands::webdav_upload,

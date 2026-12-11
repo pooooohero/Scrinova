@@ -9,6 +9,16 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 fn agent() -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(TIMEOUT))
+        // 4xx/5xx 必须以 Response 返回。ureq 3 默认 http_status_as_error=true，
+        // 会把 401/404/409 当传输错误抛出（错误文本形如 "http status: 401"），
+        // 下面的状态码匹配分支将全部失效——用户看到裸错误而非友好提示，
+        // 上传 409 自动建目录的重试也永远不会触发。
+        .http_status_as_error(false)
+        // 放行 MKCOL/PROPFIND 等 WebDAV 扩展方法。ureq-proto 硬编码了标准方法
+        // 白名单（GET/HEAD/POST/PUT/DELETE/CONNECT/OPTIONS/TRACE/PATCH），
+        // 非标准方法一律报 MethodVersionMismatch("MKCOL not valid for HTTP version")，
+        // 上传 409 自动建目录的 MKCOL 就发不出去。
+        .allow_non_standard_methods(true)
         .build();
     ureq::Agent::new_with_config(config)
 }
@@ -70,6 +80,9 @@ fn send(req: ureq::http::Request<Vec<u8>>) -> Result<ureq::http::Response<ureq::
 
 /// 测试连接：对 base URL 发 OPTIONS，WebDAV 服务应返回 2xx
 pub fn test_connection(url: &str, user: &str, pass: &str) -> Result<(), String> {
+    // 剪贴板粘贴常见尾部空白/换行；应用密码类凭据不含首尾空格，统一去掉
+    let user = user.trim();
+    let pass = pass.trim();
     let base = url.trim().trim_end_matches('/');
     if base.is_empty() {
         return Err("WebDAV 地址不能为空".into());
@@ -98,6 +111,9 @@ pub fn upload(
     remote_path: &str,
     data: &[u8],
 ) -> Result<(), String> {
+    // 同 test_connection：粘贴带入的空白统一 trim
+    let user = user.trim();
+    let pass = pass.trim();
     let full = join_url(url, remote_path)?;
     let status = put_once(&full, user, pass, data)?;
     if status == 409 {
@@ -110,8 +126,17 @@ pub fn upload(
             acc.push_str(seg);
             let dir_url = format!("{}{}", base, encode_segment_path(&acc));
             let req = request("MKCOL", &dir_url, user, pass)?;
-            // 405 = 已存在，忽略；其余错误也先继续，最后靠 PUT 结果判断
-            let _ = send(req);
+            // 405 = 已存在，忽略；其余失败也先继续，最后靠 PUT 结果判断，
+            // 但失败原因要留在诊断输出里（吞错会让人查不到为什么目录没建成）
+            match send(req) {
+                Ok(resp) => {
+                    let s = resp.status().as_u16();
+                    if s >= 300 && s != 405 {
+                        eprintln!("[webdav] MKCOL {dir_url} -> HTTP {s}");
+                    }
+                }
+                Err(e) => eprintln!("[webdav] MKCOL {dir_url} 发送失败: {e}"),
+            }
         }
         let status = put_once(&full, user, pass, data)?;
         return map_put_status(status);
@@ -148,6 +173,9 @@ fn map_put_status(status: u16) -> Result<(), String> {
 
 /// 下载快照字节
 pub fn download(url: &str, user: &str, pass: &str, remote_path: &str) -> Result<Vec<u8>, String> {
+    // 同 test_connection：粘贴带入的空白统一 trim
+    let user = user.trim();
+    let pass = pass.trim();
     let full = join_url(url, remote_path)?;
     let mut resp = send(request("GET", &full, user, pass)?)?;
     let status = resp.status().as_u16();

@@ -96,6 +96,19 @@ function copyTotp() {
   if (totp.value?.code) actions.copyPlain(totp.value.code, '验证码')
 }
 
+/** 复制成功闪现 √：key 短暂置位 800ms 后复原（username/password/totp/url:<url>） */
+const copiedKey = ref('')
+let copiedTimer = 0
+function copyWithFlash(key: string, fn: () => unknown) {
+  Promise.resolve(fn())
+    .then(() => {
+      copiedKey.value = key
+      window.clearTimeout(copiedTimer)
+      copiedTimer = window.setTimeout(() => (copiedKey.value = ''), 800)
+    })
+    .catch(() => undefined)
+}
+
 async function openAddress(url: string) {
   try {
     await openUrl(normalizeUrl(url))
@@ -121,6 +134,10 @@ async function openAndFill(url?: string) {
   }
   const username = account.value?.username
   const password = account.value?.password
+  // 「打开并填充」交接：120s 内扩展（正式/独立版）首次匹配即只填该账号
+  if (account.value?.id) {
+    api.setDesktopPendingFill(account.value.id).catch(() => {})
+  }
   try {
     await openUrl(normalizeUrl(target))
   } catch {
@@ -171,6 +188,23 @@ async function removeTag(tag: string) {
   }
 }
 
+/**
+ * 面板空白点击关闭：详情是覆盖式侧栏，列表的 click.self 够不到面板区域——
+ * 点击面板自身的空白载体（面板体/滚动区/头部/卡片间隙）即关闭；
+ * 按钮、文字、输入等内部元素不受影响。
+ */
+function blankClick(e: MouseEvent) {
+  const t = e.target as HTMLElement
+  if (
+    t.classList.contains('detail') ||
+    t.classList.contains('detail__scroll') ||
+    t.classList.contains('detail__head') ||
+    t.classList.contains('detail__card')
+  ) {
+    actions.closeDetail()
+  }
+}
+
 function toggleFavorite() {
   if (!account.value || busy.value) return
   busy.value = true
@@ -215,7 +249,7 @@ async function copyHistory(pw: string) {
 
 <template>
   <transition name="slide">
-    <aside class="detail" v-if="account">
+    <aside class="detail" v-if="account" @click="blankClick">
       <header class="detail__head">
         <Favicon
           class="detail__head-icon"
@@ -226,11 +260,6 @@ async function copyHistory(pw: string) {
         />
         <div class="detail__head-main">
           <h2 class="detail__title">{{ account.title }}</h2>
-          <div class="detail__head-meta" v-if="account.tags && account.tags.length">
-            <span class="tag" v-for="t in account.tags" :key="t" :style="{ '--tag-c': tagColor(t) }">
-              <span class="tag__name">{{ t }}</span>
-            </span>
-          </div>
         </div>
         <div class="detail__head-actions">
           <button class="icon-btn" :class="{ 'icon-btn--fav': account.favorite }" title="收藏" @click="toggleFavorite">
@@ -249,8 +278,14 @@ async function copyHistory(pw: string) {
             <span class="card-row__label">账号</span>
             <span class="card-row__val">{{ account.username || '—' }}</span>
             <span class="card-row__ops">
-              <button class="icon-btn" v-if="account.username" title="复制账号" @click="actions.copyPlain(account.username, '账号')">
-                <Icon name="copy" :size="13" />
+              <button
+                class="icon-btn"
+                :class="{ 'icon-btn--copied': copiedKey === 'username' }"
+                v-if="account.username"
+                title="复制账号"
+                @click="copyWithFlash('username', () => actions.copyPlain(account!.username, '账号'))"
+              >
+                <Icon :name="copiedKey === 'username' ? 'check' : 'copy'" :size="13" />
               </button>
             </span>
           </div>
@@ -263,8 +298,14 @@ async function copyHistory(pw: string) {
               <button class="icon-btn" v-if="account.password" :title="showPw ? '隐藏密码' : '显示密码'" @click="showPw = !showPw">
                 <Icon :name="showPw ? 'eye-off' : 'eye'" :size="13" />
               </button>
-              <button class="icon-btn" v-if="account.password" title="复制密码" @click="actions.copySecret(account.password, '密码')">
-                <Icon name="copy" :size="13" />
+              <button
+                class="icon-btn"
+                :class="{ 'icon-btn--copied': copiedKey === 'password' }"
+                v-if="account.password"
+                title="复制密码"
+                @click="copyWithFlash('password', () => actions.copySecret(account!.password, '密码'))"
+              >
+                <Icon :name="copiedKey === 'password' ? 'check' : 'copy'" :size="13" />
               </button>
             </span>
           </div>
@@ -286,8 +327,13 @@ async function copyHistory(pw: string) {
               <span class="totp-sec">{{ totp?.remaining ?? '' }}</span>
             </span>
             <span class="card-row__ops">
-              <button class="icon-btn" title="复制验证码" @click="copyTotp">
-                <Icon name="copy" :size="13" />
+              <button
+                class="icon-btn"
+                :class="{ 'icon-btn--copied': copiedKey === 'totp' }"
+                title="复制验证码"
+                @click="copyWithFlash('totp', copyTotp)"
+              >
+                <Icon :name="copiedKey === 'totp' ? 'check' : 'copy'" :size="13" />
               </button>
             </span>
           </div>
@@ -302,8 +348,13 @@ async function copyHistory(pw: string) {
               <button class="icon-btn" title="打开并填充" @click="openAndFill(u.url)">
                 <Icon name="external" :size="13" />
               </button>
-              <button class="icon-btn" title="复制地址" @click="copyAddress(u.url)">
-                <Icon name="copy" :size="13" />
+              <button
+                class="icon-btn"
+                :class="{ 'icon-btn--copied': copiedKey === 'url:' + u.url }"
+                title="复制地址"
+                @click="copyWithFlash('url:' + u.url, () => copyAddress(u.url))"
+              >
+                <Icon :name="copiedKey === 'url:' + u.url ? 'check' : 'copy'" :size="13" />
               </button>
             </span>
           </div>
@@ -452,14 +503,6 @@ async function copyHistory(pw: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.detail__head-meta {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-  margin-top: 1px;
 }
 
 /* 头部操作按钮：与 34px 标题行居中（(34-28)/2 = 3px） */
@@ -619,11 +662,6 @@ async function copyHistory(pw: string) {
   font-size: 11.5px;
   color: var(--label-3);
   margin-right: 2px;
-}
-
-/* 标签形态统一由全局 .tag 提供，这里只补详情页的排版细节 */
-.detail__head-meta .tag {
-  font-size: 11px;
 }
 
 .detail__tags .tag--box svg {

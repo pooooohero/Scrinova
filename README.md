@@ -21,6 +21,8 @@
 - 🕵️ **私密保险库** — 独立加密空间存放助记词、恢复码等极敏感信息，独立安全门与独立超时，对浏览器扩展完全不可见
 - 🧩 **浏览器扩展自动填充** — Native Messaging 通信；按站点（主机 + 端口）精确匹配并支持同主域放宽，
   识别到滑块/图形验证码时只填不提交，动态码自动保鲜（跨周期换码）
+- 🔌 **MCP Server** — 内置只读 MCP 工具（搜索账号 / 读取凭证 / 获取动态码），
+  WorkBuddy、Claude、Cursor 等 AI 客户端可安全接入，详见 [docs/MCP.md](docs/MCP.md)
 - ♻️ **回收站** — 删除条目可还原或彻底清除
 - 📤 **加密导入导出** — `scrinova-vault` 全密文 JSON，支持浏览器 CSV 导入
 - ⌨️ **命令面板** — 全局快速搜索
@@ -53,7 +55,7 @@
 
 ## 📖 使用帮助
 
-完整使用说明见 [docs/HELP.md](docs/HELP.md)。
+完整使用说明见 [docs/HELP.md](docs/HELP.md)；MCP（AI 客户端接入）见 [docs/MCP.md](docs/MCP.md)。
 
 ## 🚀 从源码构建
 

@@ -15,12 +15,66 @@
 //!   {"type":"status"}                          → {"ok":true,"unlocked":bool}
 //!   {"type":"get","url":"https://…"}           → {"ok":true,"accounts":[{id,title,username,password,url}]}
 //!   {"type":"save","url","username","password","title"?} → {"ok":true,"id":…}
+//!   {"type":"search","query":"…"}              → {"ok":true,"hits":[SearchHit]}（MCP：无密码）
+//!   {"type":"credential","account_id":"…"}     → {"ok":true,"account":{…含密码，无 TOTP 密钥}}（MCP）
 //! 保险库锁定时一律拒绝（ok:false, error:"locked"）。
 
 use tauri::Manager;
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use crate::dto::{AccountFull, NamedUrl};
 use crate::AppState;
+
+// ---------- 「打开并填充」桌面端交接（120 秒一次性） ----------
+
+/// 桌面端「打开并填充」点开网页后记录 (account_id, ts_ms)。扩展（正式/独立版均走
+/// NM 的 get）首次匹配时若命中该账号则只返回该账号并消费——扩展侧跳转后自动填充
+/// 该账号，无需用户再选。与扩展 popup 自己的 pending fill（storage.session）同语义。
+static DESKTOP_PENDING: std::sync::Mutex<Option<(String, i64)>> = std::sync::Mutex::new(None);
+
+const DESKTOP_PENDING_TTL_MS: i64 = 120_000;
+
+pub fn set_desktop_pending_fill(account_id: String) {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    *DESKTOP_PENDING.lock().unwrap() = Some((account_id, now_ms));
+}
+
+/// get 命中检查：pending 在 TTL 内且匹配集含该账号 → 收敛为单账号并消费。
+/// 返回 (收敛后的 out, 是否命中桌面交接)。
+fn consume_desktop_pending(out: Vec<serde_json::Value>) -> (Vec<serde_json::Value>, bool) {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let mut pend = DESKTOP_PENDING.lock().unwrap();
+    let expired = match pend.as_ref() {
+        Some((_, ts)) => now_ms - ts > DESKTOP_PENDING_TTL_MS,
+        None => true,
+    };
+    if expired {
+        *pend = None;
+        return (out, false);
+    }
+    let (aid, _) = pend.as_ref().unwrap();
+    let hit = out
+        .iter()
+        .any(|a| a.get("id").and_then(|v| v.as_str()) == Some(aid.as_str()));
+    if hit {
+        let aid = aid.clone();
+        let narrowed: Vec<serde_json::Value> = out
+            .into_iter()
+            .filter(|a| a.get("id").and_then(|v| v.as_str()) == Some(aid.as_str()))
+            .collect();
+        *pend = None;
+        (narrowed, true)
+    } else {
+        (out, false)
+    }
+}
 
 // ---------- 共享：诊断日志 ----------
 
@@ -322,25 +376,78 @@ fn dispatch(app: &tauri::AppHandle, v: &serde_json::Value) -> String {
                 }
             }
             let out = if exact.is_empty() { by_domain } else { exact };
+            // 「打开并填充」交接：桌面端刚点开网页（120s 内）且匹配集含该账号
+            // → 收敛为单账号让扩展直接填充，并消费（防残留误触发其他页面）。
+            // fill:true 标记 = 桌面交接账号（独立版扩展据此只在该场景用桌面数据）
+            let (out, desktop_fill) = consume_desktop_pending(out);
             if !out.is_empty() {
                 blog(&format!(
                     "get site={want_key} hits={}",
                     out.len()
                 ));
             }
-            format!(r#"{{"ok":true,"accounts":{}}}"#, serde_json::to_string(&out).unwrap_or_default())
+            if desktop_fill {
+                format!(r#"{{"ok":true,"fill":true,"accounts":{}}}"#, serde_json::to_string(&out).unwrap_or_default())
+            } else {
+                format!(r#"{{"ok":true,"accounts":{}}}"#, serde_json::to_string(&out).unwrap_or_default())
+            }
         }
         "totp" => {
             if !guard.status().unlocked {
                 return r#"{"ok":false,"error":"locked"}"#.to_string();
             }
             let aid = v["account_id"].as_str().unwrap_or("");
-            match guard.totp_now(aid) {
+            // min_remaining：剩余不足时主程序等到下一窗口返回新码（MCP 侧传，
+            // 默认 0 = 立即返回当前码；最多阻塞一个周期）
+            let min_remaining = v["min_remaining"].as_u64().unwrap_or(0);
+            match guard.totp_now_wait(aid, min_remaining) {
                 Ok(r) => format!(
-                    r#"{{"ok":true,"code":{},"remaining":{}}}"#,
+                    r#"{{"ok":true,"code":{},"remaining":{},"expires_at":{}}}"#,
                     json_str(&r.code),
-                    r.remaining
+                    r.remaining,
+                    r.expires_at.unwrap_or(0)
                 ),
+                Err(e) => format!(r#"{{"ok":false,"error":{}}}"#, json_str(&e)),
+            }
+        }
+        // MCP 专用（scrinova-mcp）：关键词搜索，只返回无敏感字段的命中列表
+        "search" => {
+            if !guard.status().unlocked {
+                return r#"{"ok":false,"error":"locked"}"#.to_string();
+            }
+            let q = v["query"].as_str().unwrap_or("");
+            match guard.search(q) {
+                Ok(hits) => format!(
+                    r#"{{"ok":true,"hits":{}}}"#,
+                    serde_json::to_string(&hits).unwrap_or_default()
+                ),
+                Err(e) => format!(r#"{{"ok":false,"error":{}}}"#, json_str(&e)),
+            }
+        }
+        // MCP 专用（scrinova-mcp）：按 id 取单条凭证。含用户名/密码/网址，
+        // 但**绝不**返回 TOTP 密钥参数本身（动态码一律走 "totp" 现算现取）
+        "credential" => {
+            if !guard.status().unlocked {
+                return r#"{"ok":false,"error":"locked"}"#.to_string();
+            }
+            let aid = v["account_id"].as_str().unwrap_or("");
+            match guard.get_account(aid) {
+                Ok(acc) => {
+                    let out = serde_json::json!({
+                        "id": aid,
+                        "title": acc.title,
+                        "username": acc.username,
+                        "password": acc.password,
+                        "urls": acc.urls,
+                        "totp_enabled": acc.totp.is_some(),
+                        "tags": acc.tags,
+                        "notes": acc.notes,
+                    });
+                    format!(
+                        r#"{{"ok":true,"account":{}}}"#,
+                        serde_json::to_string(&out).unwrap_or_default()
+                    )
+                }
                 Err(e) => format!(r#"{{"ok":false,"error":{}}}"#, json_str(&e)),
             }
         }
@@ -675,10 +782,27 @@ pub fn apply_native_host(
     manifest_dir: &std::path::Path,
     host_exe: &std::path::Path,
 ) -> Result<String, String> {
-    let origins: Vec<String> = ext_id
+    let mut origins: Vec<String> = ext_id
         .filter(|id| !id.trim().is_empty())
         .map(|id| vec![format!("chrome-extension://{id}/")])
         .unwrap_or_default();
+    // 合并既有清单里的 allowed_origins（幂等累积）：正式扩展与独立版扩展可并存，
+    // 用户先后登记两个扩展 ID 时，两个 origin 都要保留，否则后一次安装会踢掉前一个
+    for existing in existing_manifest_paths(manifest_dir) {
+        if let Ok(txt) = std::fs::read_to_string(&existing) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                if let Some(arr) = v.get("allowed_origins").and_then(|o| o.as_array()) {
+                    for o in arr {
+                        if let Some(s) = o.as_str() {
+                            if !s.is_empty() && !origins.iter().any(|x| x == s) {
+                                origins.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let manifest = serde_json::json!({
         "name": "com.scrinova.host",
         "description": "Scrinova 密码管理器 Native Messaging 宿主",
@@ -697,6 +821,19 @@ pub fn apply_native_host(
         host_install_unix::apply(&manifest_json)
     };
     out
+}
+
+/// 既有清单的候选路径（存在与否不保证）：Windows = manifest_dir 下唯一清单；
+/// macOS = 各浏览器 NativeMessagingHosts 目录里的清单
+fn existing_manifest_paths(manifest_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        vec![manifest_dir.join("com.scrinova.host.json")]
+    }
+    #[cfg(unix)]
+    {
+        host_install_unix::manifest_targets().unwrap_or_default()
+    }
 }
 
 /// 当前宿主安装状态：(全部就绪, 清单路径, 清单正确, 注册正确, 宿主程序存在)

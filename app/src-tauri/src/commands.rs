@@ -513,6 +513,22 @@ pub async fn export_vault(
     with_vault(&state, |v| v.export(&path, password, include_secrets))
 }
 
+/// 导出「扩展导入包」（scrinova-ext v1 JSON）：供独立版扩展设置 → 数据 → 导入
+#[tauri::command]
+pub async fn export_extension_bundle(
+    state: State<'_, AppState>,
+    path: String,
+    password: String,
+) -> Result<u32, String> {
+    with_vault(&state, |v| v.export_extension_bundle(&path, &password))
+}
+
+/// 「打开并填充」交接：记录账号（120s 内扩展首次匹配即只返回该账号并消费）
+#[tauri::command]
+pub fn set_desktop_pending_fill(account_id: String) {
+    crate::bridge::set_desktop_pending_fill(account_id)
+}
+
 #[tauri::command]
 pub async fn import_vault(
     state: State<'_, AppState>,
