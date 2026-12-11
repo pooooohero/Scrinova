@@ -1,6 +1,6 @@
 [package]
 name = "scrinova"
-version = "1.0.2"
+version = "1.0.3"
 description = "Scrinova 密码管理器"
 authors = ["Scrinova"]
 edition = "2021"
