@@ -86,11 +86,12 @@ npm run tauri build    # 打包（产出 exe + NSIS 安装包）
 
 ```
 Scrinova/
-├─ app/               主工程
-│  ├─ src/            Vue 3 前端
-│  └─ src-tauri/      Rust 后端（vault / crypto / totp / bridge）
-├─ extension/         浏览器扩展（Native Messaging 自动填充）
-├─ docs/              帮助文档与图片
+├─ app/                      主工程
+│  ├─ src/                   Vue 3 前端
+│  └─ src-tauri/             Rust 后端（vault / crypto / totp / bridge / favicon / mcp）
+├─ extension/                浏览器扩展·联动版（Native Messaging 自动填充）
+├─ extension-standalone/     浏览器扩展·独立版（本机保险库，可不装桌面端）
+├─ docs/                     帮助文档（含 MCP.md、STANDALONE-EXTENSION.md）与图片
 ```
 
 ## 📄 许可证

@@ -2370,8 +2370,8 @@ mod search_query_tests {
 
     #[test]
     fn multi_word_requires_all_terms_across_fields() {
-        // "V6 sit"：v6 在标题、sit 在标签「SIT环境」（小写折叠后命中）→ AND 命中
-        let haystacks = vec!["v6".into(), "xiongzp@chinagdn.com".into(), "sit环境".into()];
+        // "V6 sit"：v6 在标题、sit 在标签「测试环境」（小写折叠后命中）→ AND 命中
+        let haystacks = vec!["v6".into(), "user@example.com".into(), "测试环境".into()];
         assert!(query_matches(&split_query("V6 sit"), &haystacks));
         // 缺一个词即不命中
         assert!(!query_matches(&split_query("V6 prod"), &haystacks));
@@ -2379,8 +2379,8 @@ mod search_query_tests {
 
     #[test]
     fn substring_and_single_word_behave_like_before() {
-        let haystacks = vec!["v6".into(), "192.168.60.221".into()];
-        assert!(query_matches(&split_query("60.221"), &haystacks));
+        let haystacks = vec!["v6".into(), "10.0.0.221".into()];
+        assert!(query_matches(&split_query("0.221"), &haystacks));
         assert!(!query_matches(&split_query("v7"), &haystacks));
         assert!(!query_matches(&[], &haystacks));
     }

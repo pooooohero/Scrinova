@@ -11,7 +11,7 @@
 //!     `/app/favicon.ico`，只探根路径必然 404（内网系统大多挂在子路径下）。
 //!   - **HTML 解析必须排在备选协议之前**。`http://` 在只开 443 的内网站点上会挂满
 //!     超时；若把它插在中间，登录页 / 路由器页（301 到 /cgi-bin/luci/）永远解析不到。
-//!   - **跳转只允许留在同一主机**。实测 www.chinagdn.com 会 301 到别的域名，
+//!   - **跳转只允许留在同一主机**。实测某站点会 301 到别的域名，
 //!     跟随就会抓到「别人家的图标」，比抓不到更糟。
 //!
 //! 刻意不使用第三方图标服务（Google / DuckDuckGo）：未知域名会返回通用地球图标。
@@ -211,7 +211,7 @@ fn build_agent(insecure: bool) -> ureq::Agent {
         // （ureq 默认 http_status_as_error = true，会把 403 的 HTML 直接丢掉）
         .http_status_as_error(false)
         // 自己处理跳转：必须限制在站点自己的主机内，否则会被跳到别的站点
-        // （实测 www.chinagdn.com 会 301 到 www.jysecurity.cn）
+        // （实测有站点 301 跳到另一家域名）
         .max_redirects(0);
     if insecure {
         // 内网设备（路由器 / 内部系统）普遍使用自签证书，严格校验必然握手失败。
