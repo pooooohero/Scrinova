@@ -429,7 +429,29 @@ const updVersion = ref('')
 const updNotes = ref('')
 const updError = ref('')
 const dlPct = ref(0)
+// 下载/安装阶段区分：Progress 收满字节后安装器静默运行，期间无进度事件
+const updPhase = ref<'dl' | 'install' | 'done'>('dl')
+const dlGot = ref(0)
+const dlTotal = ref(0)
+const dlBytes = computed(() =>
+  dlTotal.value > 0 ? `${(dlGot.value / 1048576).toFixed(1)} / ${(dlTotal.value / 1048576).toFixed(1)} MB` : '',
+)
 let updUpdate: Update | null = null
+// WorkBuddy 式体验：安装完成后自动重启进新版本；relaunch 失败才回退到手动按钮
+const autoRestarting = ref(false)
+const autoRestartFailed = ref(false)
+
+async function autoRestart() {
+  autoRestarting.value = true
+  window.setTimeout(async () => {
+    try {
+      await relaunch()
+    } catch {
+      autoRestarting.value = false
+      autoRestartFailed.value = true
+    }
+  }, 1800)
+}
 
 async function loadVersion() {
   try {
@@ -465,18 +487,33 @@ async function installUpdate() {
   if (!u || updState.value !== 'available') return
   updState.value = 'downloading'
   dlPct.value = 0
+  updPhase.value = 'dl'
+  dlGot.value = 0
+  dlTotal.value = 0
   let total = 0
   let received = 0
   try {
     await u.downloadAndInstall((event) => {
       if (event.event === 'Started') {
         total = event.data.contentLength ?? 0
+        dlTotal.value = total
+        dlGot.value = 0
+        updPhase.value = 'dl'
       } else if (event.event === 'Progress') {
         received += event.data.chunkLength
+        dlGot.value = received
         if (total > 0) dlPct.value = Math.min(99, Math.round((received / total) * 100))
+        // 字节收满即进入安装阶段（NSIS 静默安装运行期间没有进度事件，满格脉冲示意）
+        if (total > 0 && received >= total) {
+          dlPct.value = 100
+          updPhase.value = 'install'
+        }
       } else if (event.event === 'Finished') {
         dlPct.value = 100
+        updPhase.value = 'done'
         updState.value = 'installed'
+        // 安装完成自动重启进新版本（relaunch 失败则回退手动按钮）
+        void autoRestart()
       }
     })
   } catch (e) {
@@ -948,7 +985,7 @@ onMounted(() => {
                 <div class="set-main">
                   <div class="set-name">检查更新</div>
                   <div class="set-desc" v-if="updState === 'available'">
-                    <span class="about__new-text">发现新版本 {{ updVersion }}</span>
+                    <span class="about__new-text">发现新版本{{ appVersion ? `：${appVersion} → ${updVersion}` : ` ${updVersion}` }}</span>
                   </div>
                   <div class="set-desc set-ok" v-else-if="updState === 'uptodate'">已是最新版本</div>
                   <div class="set-desc set-warn" v-else-if="updError">{{ updError }}</div>
@@ -956,12 +993,30 @@ onMounted(() => {
                   <div class="set-desc" v-else>尚未检查</div>
                   <div class="upd-notes" v-if="updNotes && updState === 'available'">{{ updNotes }}</div>
                   <div class="upd-progress" v-if="updState === 'downloading' || updState === 'installed'">
-                    <div class="upd-progress__bar"><div class="upd-progress__fill" :style="{ width: dlPct + '%' }" /></div>
-                    <span class="upd-progress__pct">{{ updState === 'installed' ? '安装完成' : dlPct + '%' }}</span>
+                    <div class="upd-progress__bar">
+                      <div
+                        class="upd-progress__fill"
+                        :class="{ 'upd-progress__fill--busy': updState === 'downloading' && updPhase === 'install' }"
+                        :style="{ width: updState === 'downloading' && updPhase === 'install' ? '100%' : dlPct + '%' }"
+                      />
+                    </div>
+                    <span class="upd-progress__pct">
+                      {{
+                        updState === 'installed'
+                          ? autoRestartFailed
+                            ? '安装完成'
+                            : '更新完成，正在重启…'
+                          : updPhase === 'install'
+                            ? '正在安装新版本…'
+                            : dlPct > 0
+                              ? `下载中 ${dlPct}%${dlBytes ? ` · ${dlBytes}` : ''}`
+                              : '准备下载…'
+                      }}
+                    </span>
                   </div>
                 </div>
                 <div class="about__ops">
-                  <button v-if="updState === 'installed'" class="btn btn--primary set-action" @click="restartToUpdate">
+                  <button v-if="updState === 'installed' && autoRestartFailed" class="btn btn--primary set-action" @click="restartToUpdate">
                     <Icon name="refresh" :size="13" /> 重启完成更新
                   </button>
                   <button
@@ -1470,6 +1525,16 @@ onMounted(() => {
   border-radius: 3px;
   background: var(--accent);
   transition: width 0.25s ease;
+}
+
+/* 安装阶段：无进度事件，满格脉冲示意 */
+.upd-progress__fill--busy {
+  animation: upd-busy 1.1s ease-in-out infinite;
+}
+
+@keyframes upd-busy {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
 }
 
 .upd-progress__pct {
