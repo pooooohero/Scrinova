@@ -134,12 +134,17 @@ async function openAndFill(url?: string) {
   }
   const username = account.value?.username
   const password = account.value?.password
-  // 「打开并填充」交接：120s 内扩展（正式/独立版）首次匹配即只填该账号
+  // 「打开并填充」交接：随机一次性 token 登记到 bridge 并拼到打开 URL
+  // （?scrfill=…）——扩展只在页面 URL 带 token 时才经 Native Messaging 取
+  // 该账号（独立版零常规探测；120s 内有效，填充后扩展会清掉地址栏标记）
+  let openTarget = normalizeUrl(target)
   if (account.value?.id) {
-    api.setDesktopPendingFill(account.value.id).catch(() => {})
+    const token = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/-/g, '')
+    api.setDesktopPendingFill(account.value.id, token).catch(() => {})
+    openTarget += (openTarget.includes('?') ? '&' : '?') + 'scrfill=' + token
   }
   try {
-    await openUrl(normalizeUrl(target))
+    await openUrl(openTarget)
   } catch {
     actions.toast('无法打开链接')
     return

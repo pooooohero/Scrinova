@@ -2,23 +2,91 @@
 // 识别登录表单（用户名 / 密码 / 动态验证码），从 Scrinova 取凭证填充；
 // 已登录或非登录页面自动退让（不弹不填，手动「填充当前页」不受限）；
 // 检测到图形验证码时给出提示（无法自动完成的部分交给用户）。
+// 数据面：常规填充一律本机金库；仅页面 URL 带 ?scrfill=<token>（桌面端
+// 「打开并填充」的一次性桥接标记）时才经 Native Messaging 取桌面账号。
 
 (function () {
-  if (window.__knLoaded) return
-  window.__knLoaded = true
+  // ---------- 僵尸防护 ----------
+  // 扩展重载/更新后，旧页面里驻留的旧脚本（定时器/监听器仍在跑）的 chrome.runtime
+  // 通道已随旧 context 销毁，任何 runtime 调用都会抛 "Extension context invalidated"。
+  // 约定：健康脚本每 5s 续期 window.__knAlive；新脚本注入时看到 15s 内的新鲜心跳则
+  // 退让，看到陈旧残留（僵尸无法续期）则接管。检测到失效即 retire()：停活动循环、
+  // 清注入标志，给重载后的新脚本让路。
+  if (Number(window.__knAlive) && Date.now() - Number(window.__knAlive) < 15000) return
+  window.__knAlive = Date.now()
+
+  let ctxDead = false
+  const retireJobs = []
+
+  function extCtxValid() {
+    try {
+      return !!(chrome.runtime && chrome.runtime.id)
+    } catch {
+      return false
+    }
+  }
+
+  function retire() {
+    if (ctxDead) return
+    ctxDead = true
+    for (const job of retireJobs) {
+      try { job() } catch { /* 忽略 */ }
+    }
+    try { delete window.__knAlive } catch { window.__knAlive = 0 }
+  }
+
+  // 心跳：健康续牌；发现通道失效立即自杀（不依赖「恰好再调一次 send」）
+  const hbTimer = window.setInterval(() => {
+    if (!extCtxValid()) {
+      retire()
+      return
+    }
+    window.__knAlive = Date.now()
+  }, 5000)
+  retireJobs.push(() => window.clearInterval(hbTimer))
 
   // ---------- 基础工具 ----------
 
   function send(payload) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: 'kn-request', payload }, (resp) => {
-        if (chrome.runtime.lastError) {
-          resolve({ ok: false, error: chrome.runtime.lastError.message })
-        } else {
-          resolve(resp || { ok: false, error: 'no response' })
-        }
-      })
+      if (!extCtxValid()) return resolve({ ok: false, error: 'ext-invalid' })
+      try {
+        chrome.runtime.sendMessage({ type: 'kn-request', payload }, (resp) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message })
+          } else {
+            resolve(resp || { ok: false, error: 'no response' })
+          }
+        })
+      } catch {
+        // context invalidated：扩展已重载/更新，本脚本随即退役
+        resolve({ ok: false, error: 'ext-invalid' })
+      }
     })
+  }
+
+  /** 桌面端「打开并填充」的一次性桥接标记（?scrfill=<hex>）：只有页面 URL 带
+      它时 get 才带 fill_token 经 NM 桥接取桌面数据——独立版不做常规探测 */
+  function readFillToken() {
+    try {
+      const t = new URLSearchParams(window.location.search).get('scrfill')
+      return t && /^[a-f0-9]{16,64}$/i.test(t) ? t : ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** 桥接完成后从地址栏清掉标记（replaceState，不触发导航 / 不留历史）：
+      刷新 / 分享 / 重定向不会再带着一次性 token 误触发桌面桥接 */
+  function stripFillToken() {
+    try {
+      const u = new URL(window.location.href)
+      if (!u.searchParams.has('scrfill')) return
+      u.searchParams.delete('scrfill')
+      window.history.replaceState(null, '', u.pathname + u.search + u.hash)
+    } catch {
+      /* 忽略 */
+    }
   }
 
   // 注意：这里**不**排除 readOnly —— 不少站点给账号/密码框加 readonly 挡自动填充，
@@ -948,6 +1016,7 @@
   /** 登录框在场报告（30s 节流）：popup 匹配栏据此决定是否显示，避免非登录页显示账号信息 */
   let lastFormReportAt = 0
   function reportFormSeen() {
+    if (ctxDead) return
     const now = Date.now()
     if (now - lastFormReportAt < 30000) return
     lastFormReportAt = now
@@ -959,15 +1028,17 @@
   }
 
   async function tryFill(force) {
+    if (ctxDead) return
     if (autoTried && !force) return
     if (!force && autoAttempts >= 4) return
     const f = classifyInputs()
     if (!f.pwd && !f.user && !f.code) return
-    // 「打开并填充」交接探测（不消费；localapi 的 get 会按匹配集消费）：
-    // pending 在场 = 用户在详情里明确选择了该账号 → 本次页面加载视为显式动作，
-    // 跳过站点规则与自动填充开关，填完按 autoSubmit 直接登录
-    let pendingMode = false
-    if (!force) {
+    // 桌面端「打开并填充」：页面 URL 带 ?scrfill=<token> = 桌面刚点开本页，
+    // 用户已在桌面端明确选择该账号 → 本次页面加载视为显式动作（pendingMode），
+    // get 带 fill_token 经 NM 桥接（独立版唯一走 NM 的时机，其余请求一律本机）
+    const desktopToken = force ? '' : readFillToken()
+    let pendingMode = !!desktopToken
+    if (!force && !pendingMode) {
       try {
         const r = await new Promise((resolve) => {
           chrome.runtime.sendMessage({ type: 'kn-pending-check' }, (x) => {
@@ -993,16 +1064,22 @@
       // 走到这里 = 确认是未登录的登录场景 → 报告在场（popup 匹配栏的显示前提）
       reportFormSeen()
     }
-    // 先取数据源再决定是否自动填：桌面端程序运行并解锁时（src=desktop）与正式
-    // 扩展行为一致，页面加载即自动填充；本机金库默认不自动填（显式入口 = 点击
-    // 输入框弹账号下拉 / popup「填充当前页」按钮 / Ctrl+Shift+L；设置里开启
-    // 「自动填充」才自动填）。pendingMode（打开并填充交接）本身已是显式动作
-    const res = await send({ type: 'get', url: location.href })
+    // 先取数据源再决定是否自动填：桌面 token 在场走 NM 桥接（fill:true 收敛
+    // 单账号），否则一律本机金库；pendingMode（桌面 token / 打开并填充交接）
+    // 本身已是显式动作，跳过自动填充开关
+    const res = await send(
+      desktopToken
+        ? { type: 'get', url: location.href, fill_token: desktopToken }
+        : { type: 'get', url: location.href },
+    )
+    // 桥接应答已回来（无论是否命中 fill）：地址栏标记使命完成，立刻清掉——
+    // 刷新 / 分享 / 重定向不会再带着一次性 token 误触发桌面桥接
+    if (res && res.ok && desktopToken) stripFillToken()
     if (
       !force &&
       !pendingMode &&
       !(res && res.ok && res.src === 'desktop') &&
-      !(await getSetting('autoFill', false))
+      !(await getSetting('autoFill', true))
     ) {
       return
     }
@@ -1092,7 +1169,7 @@
   let saveBusy = false
 
   function scheduleSaveCapture() {
-    if (saveBusy || anchorBox) return
+    if (ctxDead || saveBusy || anchorBox) return
     window.clearTimeout(saveTimer)
     saveTimer = window.setTimeout(runSaveCapture, 500)
   }
@@ -1321,9 +1398,9 @@
   }
 
   /**
-   * 选中账号后：只填充，不代点登录——用户在登录页上主动从下拉选账号属于
-   * 「已在登录页上」场景（可选账号、不自动登录），登录动作由用户自己点击。
-   * 给一个可点的「登录」按钮方便一键提交。
+   * 选中账号后：填充并按 autoSubmit 设置直接登录——用户在字段下拉里主动选了
+   * 账号 = 明确意图，与自动流程行为一致。有滑块/图形码时仍交还用户手动完成；
+   * autoSubmit 关闭时给一个可点的「登录」按钮。
    */
   async function fillFromAnchor(acc) {
     const f = classifyInputs()
@@ -1342,7 +1419,18 @@
       return
     }
     if (btn) {
-      toast(summary, 'ok', { label: '登录', onClick: () => submitForm(btn, f.pwd) })
+      const auto = await getSetting('autoSubmit', true)
+      if (auto) {
+        noteSubmit()
+        toast(`${summary}，正在登录…`)
+        window.setTimeout(async () => {
+          await ensureFreshTotp()
+          submitForm(btn, f.pwd)
+        }, 250)
+        watchChallengeAfterSubmit()
+      } else {
+        toast(summary, 'ok', { label: '登录', onClick: () => submitForm(btn, f.pwd) })
+      }
       return
     }
     toast(summary)
@@ -1363,6 +1451,7 @@
   document.addEventListener(
     'focusin',
     (e) => {
+      if (ctxDead) return
       const el = e.target
       if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly) return
       const t = (el.type || 'text').toLowerCase()
@@ -1428,6 +1517,12 @@
     debounce = window.setTimeout(() => tryFill(false), 800)
   })
   mo.observe(document.documentElement, { childList: true, subtree: true })
+
+  // 僵尸退役时停掉启动期循环（心跳已在头部自注销）
+  retireJobs.push(() => {
+    window.clearInterval(bootTimer)
+    mo.disconnect()
+  })
 
   // popup 手动触发：强制重试 / 诊断字段
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

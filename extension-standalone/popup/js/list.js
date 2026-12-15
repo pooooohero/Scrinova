@@ -197,9 +197,12 @@ function renderListView(main) {
   const rowSub = (acc, sec) => {
     if (isAppScope) {
       const t = subTags(acc, sec)
-      return t.length ? t.join(' · ') : ''
+      // 副标题始终有值保两行制：无标签时回退应用名——页头虽有应用名，
+      // 但行内归属一眼可见，行高也不再随有无标签塌陷（用户定稿 2026-12-15）
+      return t.length ? t.join(' · ') : (acc.label || '未命名')
     }
-    if (isTagScope && sec.title) return ''
+    // 标签视图分组：组头已标标签，副标题回退应用名（保持两行制）
+    if (isTagScope && sec.title) return acc.label || '未命名'
     return acc.username || '—'
   }
   /** 行内右侧标签：标签视图下当前选中标签已在页头标明，行内不再重复 */
@@ -386,16 +389,24 @@ function renderListView(main) {
           h('span', { class: 'cnt' }, `${store.filterText ? list.length + ' / ' : ''}${total} 个账号`),
         ),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'icon-btn', title: '新增账号', onclick: () => openFormModal(null, store.view.type === 'app' ? store.view.name : '') }, icon('plus', 16)),
-        // 分组开关（应用/标签视图显示，title 随视图；激活态高亮，对齐桌面分段控件）
-        isAppScope || isTagScope
-          ? h('button', {
-              class: 'icon-btn icon-btn--toggle',
-              style: groupOn() ? 'color: var(--accent); background: var(--accent-tint);' : '',
-              title: isAppScope ? '按标签分组' : '按应用分组',
-              onclick: toggleGroup,
-            }, icon('list', 16))
-          : null,
+        // 操作区胶囊（对齐桌面 aclist__ops：边框+圆角+卡底，按钮贴排分段）
+        h('div', { class: 'tb-ops' },
+          h('button', { class: 'icon-btn', title: '新增账号', onclick: () => openFormModal(null, store.view.type === 'app' ? store.view.name : '') }, icon('plus', 15)),
+          h('span', { class: 'op-divider' }),
+          h('button', { class: 'icon-btn', title: '导入分享', onclick: () => openShareImportModal() }, icon('share', 15)),
+          isAppScope || isTagScope
+            ? h('span', { class: 'op-divider' })
+            : null,
+          // 分组开关（应用/标签视图显示，title 随视图；激活态高亮，对齐桌面分段控件）
+          isAppScope || isTagScope
+            ? h('button', {
+                class: 'icon-btn icon-btn--toggle',
+                style: groupOn() ? 'color: var(--accent); background: var(--accent-tint);' : '',
+                title: isAppScope ? '按标签分组' : '按应用分组',
+                onclick: toggleGroup,
+              }, icon('list', 15))
+            : null,
+        ),
       ),
       h('div', { id: 'matchBarHost' }),
       listEl,

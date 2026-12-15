@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS = {
   clipboardClearSeconds: 30, // 0 = 不清
   appearance: 'auto', // light | dark | auto
   favicon: true, // 联网抓取站点图标（false = 首字母色块，零网络通信）
-  autoFill: false, // 自动填充登录框（默认关 = 与桌面程序一致；镜像顶层键供 content.js 快读）
+  autoFill: true, // 自动填充登录框：进入登录页 / 刷新页面即自动填入已存账号（可在设置关闭）
   sidebarCollapsed: false,
   tagsCollapsed: false,
 }

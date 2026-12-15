@@ -106,14 +106,17 @@ export async function renderLockView(mode) {
   const badge = h('div', { class: 'lock-badge' }, logoMark(44))
   root.appendChild(
     h('div', { class: 'lock-view' },
-      badge,
-      h('div', { class: 'lock-title' }, 'Scrinova'),
-      h('div', { class: 'lock-sub' }, isSetup ? '创建本机保险库 · 主密码用于加密全部字段' : '输入主密码解锁保险库'),
-      inputWrap,
-      isSetup ? confirmWrap : null,
-      h('button', { class: 'lock-btn', onclick: submit }, isSetup ? '创建保险库' : '解锁'),
-      err,
-      h('div', { class: 'lock-hint' }, isSetup ? '数据仅存本机浏览器，不上传任何服务器' : '离开浏览器自动锁定 · 当前策略见设置'),
+      // 白卡对齐桌面 unlock__card：渐变光晕背景 + 卡片浮起（lock-foot 在卡外底部）
+      h('div', { class: 'lock-card' },
+        badge,
+        h('div', { class: 'lock-title' }, 'Scrinova'),
+        h('div', { class: 'lock-sub' }, isSetup ? '创建本机保险库 · 主密码用于加密全部字段' : '输入主密码解锁保险库'),
+        inputWrap,
+        isSetup ? confirmWrap : null,
+        h('button', { class: 'lock-btn', onclick: submit }, isSetup ? '创建保险库' : '解锁'),
+        err,
+        h('div', { class: 'lock-hint' }, isSetup ? '数据仅存本机浏览器，不上传任何服务器' : '离开浏览器自动锁定 · 当前策略见设置'),
+      ),
       h('div', { class: 'lock-foot' }, 'Scrinova 独立版 v' + (chrome.runtime.getManifest().version)),
     ),
   )

@@ -12,6 +12,7 @@ import { h, icon, toast, openModal, copyText } from './ui.js'
 export function openShareModal(acc) {
   const { close, body } = openModal({
     title: '分享「' + (acc.label || '未命名') + '」',
+    dismissible: false, // 含凭证字段的弹窗禁遮罩关闭（对齐桌面终版）
     onClose: () => {},
   })
 
@@ -147,7 +148,7 @@ export function openShareModal(acc) {
 
 // ---------- 导入分享 ----------
 export function openShareImportModal(prefill = '') {
-  const { close, body } = openModal({ title: '导入分享', onClose: () => {} })
+  const { close, body } = openModal({ title: '导入分享', dismissible: false, onClose: () => {} })
   const bodyEl = h('div', { class: 'modal-form__body share-body' })
   body.appendChild(bodyEl)
 

@@ -26,40 +26,47 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::dto::{AccountFull, NamedUrl};
 use crate::AppState;
 
-// ---------- 「打开并填充」桌面端交接（120 秒一次性） ----------
+// ---------- 「打开并填充」桌面端交接（120 秒一次性，token 键控） ----------
 
-/// 桌面端「打开并填充」点开网页后记录 (account_id, ts_ms)。扩展（正式/独立版均走
-/// NM 的 get）首次匹配时若命中该账号则只返回该账号并消费——扩展侧跳转后自动填充
-/// 该账号，无需用户再选。与扩展 popup 自己的 pending fill（storage.session）同语义。
-static DESKTOP_PENDING: std::sync::Mutex<Option<(String, i64)>> = std::sync::Mutex::new(None);
+/// 桌面端「打开并填充」点开网页后记录 (account_id, token, ts_ms)。token 是桌面端
+/// 拼到打开 URL 上的一次性随机标记（?scrfill=…）：扩展只在页面 URL 带 token 时
+/// 才发带 fill_token 的 get 请求（独立版据此完全不做常规 NM 探测，其余请求一律
+/// 走本机金库），bridge 校验 token 一致才收敛为单账号并消费——防残留误触发
+/// 其他页面，也防不带 token 的常规 get 截胡。与扩展 popup 自己的 pending fill
+/// （storage.session）同语义。
+static DESKTOP_PENDING: std::sync::Mutex<Option<(String, String, i64)>> = std::sync::Mutex::new(None);
 
 const DESKTOP_PENDING_TTL_MS: i64 = 120_000;
 
-pub fn set_desktop_pending_fill(account_id: String) {
+pub fn set_desktop_pending_fill(account_id: String, token: String) {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64;
-    *DESKTOP_PENDING.lock().unwrap() = Some((account_id, now_ms));
+    *DESKTOP_PENDING.lock().unwrap() = Some((account_id, token, now_ms));
 }
 
-/// get 命中检查：pending 在 TTL 内且匹配集含该账号 → 收敛为单账号并消费。
-/// 返回 (收敛后的 out, 是否命中桌面交接)。
-fn consume_desktop_pending(out: Vec<serde_json::Value>) -> (Vec<serde_json::Value>, bool) {
+/// get 命中检查：pending 在 TTL 内、请求带 fill_token 且与登记一致、匹配集含
+/// 该账号 → 收敛为单账号并消费。返回 (收敛后的 out, 是否命中桌面交接)。
+/// token 为空或不一致时不消费（保留等待带 token 的那次请求）。
+fn consume_desktop_pending(out: Vec<serde_json::Value>, req_token: &str) -> (Vec<serde_json::Value>, bool) {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as i64;
     let mut pend = DESKTOP_PENDING.lock().unwrap();
     let expired = match pend.as_ref() {
-        Some((_, ts)) => now_ms - ts > DESKTOP_PENDING_TTL_MS,
+        Some((_, _, ts)) => now_ms - ts > DESKTOP_PENDING_TTL_MS,
         None => true,
     };
     if expired {
         *pend = None;
         return (out, false);
     }
-    let (aid, _) = pend.as_ref().unwrap();
+    let (aid, token, _) = pend.as_ref().unwrap();
+    if req_token.is_empty() || req_token != token.as_str() {
+        return (out, false);
+    }
     let hit = out
         .iter()
         .any(|a| a.get("id").and_then(|v| v.as_str()) == Some(aid.as_str()));
@@ -376,10 +383,12 @@ fn dispatch(app: &tauri::AppHandle, v: &serde_json::Value) -> String {
                 }
             }
             let out = if exact.is_empty() { by_domain } else { exact };
-            // 「打开并填充」交接：桌面端刚点开网页（120s 内）且匹配集含该账号
-            // → 收敛为单账号让扩展直接填充，并消费（防残留误触发其他页面）。
-            // fill:true 标记 = 桌面交接账号（独立版扩展据此只在该场景用桌面数据）
-            let (out, desktop_fill) = consume_desktop_pending(out);
+            // 「打开并填充」交接：桌面端刚点开网页（120s 内）且请求带登记时的一
+            // 次性 token（fill_token）、匹配集含该账号 → 收敛为单账号让扩展直接
+            // 填充，并消费。fill:true 标记 = 桌面交接账号（独立版扩展据此只在该
+            // 场景用桌面数据，其余请求一律本机金库）
+            let req_token = v["fill_token"].as_str().unwrap_or("");
+            let (out, desktop_fill) = consume_desktop_pending(out, req_token);
             if !out.is_empty() {
                 blog(&format!(
                     "get site={want_key} hits={}",

@@ -76,17 +76,20 @@ button { font-family: inherit; }
 }
 .sn-scroll > * { flex-shrink: 0; }
 .sn-sec {
-  flex: none; font-size: 10px; font-weight: 600; color: var(--label-3);
-  letter-spacing: 0.4px; margin: 9px 8px 4px;
+  flex: none; font-size: 11px; font-weight: 600; color: var(--label-3);
+  letter-spacing: 0.4px; margin: 10px 8px 4px;
   display: flex; align-items: center; gap: 3px;
 }
 .sn-sec .caret { transition: transform 0.15s ease; transform: rotate(90deg); }
 .sn-sec.is-closed .caret { transform: rotate(0deg); }
 .sn-sec .sp { flex: 1; }
 .sn-sec .n { font-weight: 500; opacity: 0.75; }
+/* 可点击的分区标题（标签）：hover 对齐桌面 sec--toggle */
+.sn-sec.clickable { cursor: pointer; }
+.sn-sec.clickable:hover { color: var(--label-2); }
 .sn-row {
-  flex: none; display: flex; align-items: center; gap: 8px; height: 29px;
-  padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--label);
+  flex: none; display: flex; align-items: center; gap: 8px; height: 32px;
+  padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--label);
   background: transparent; border: none; cursor: pointer; text-align: left; width: 100%;
 }
 .sn-row:hover { background: var(--row-hover); }
@@ -94,7 +97,7 @@ button { font-family: inherit; }
 .sn-ico { width: 20px; display: flex; align-items: center; justify-content: center; color: var(--label-2); flex: none; }
 .sn-row.is-on .sn-ico { color: var(--accent); }
 .sn-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sn-count { font-size: 10px; color: var(--label-3); flex: none; font-weight: 400; }
+.sn-count { font-size: 11px; color: var(--label-3); flex: none; font-weight: 400; }
 .sn-ava {
   flex: none; width: 20px; height: 20px; border-radius: 6px;
   display: flex; align-items: center; justify-content: center;
@@ -113,7 +116,7 @@ html[data-appearance='dark'] .t-orange { background: #ffc166; }
 html[data-appearance='dark'] .t-purple { background: #b39bef; }
 html[data-appearance='dark'] .t-teal { background: #5ecfcf; }
 html[data-appearance='dark'] .t-slate { background: #a8b0bd; }
-.sn-bottom { flex: none; margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 1px; }
+.sn-bottom { flex: none; margin-top: 6px; padding-top: 4px; display: flex; flex-direction: column; gap: 1px; }
 .sn-sync-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--ok); flex: none; display: inline-block; }
 .sn-sync-dot.idle { background: var(--label-3); }
 .sn-sync-text { font-size: 11px; color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -149,6 +152,17 @@ html[data-appearance='dark'] .t-slate { background: #a8b0bd; }
   transition: background 0.15s, color 0.15s;
 }
 .icon-btn:hover { background: var(--row-hover); color: var(--label); }
+/* 操作区胶囊（对齐桌面 aclist__ops：边框+圆角+卡底；按钮贴排，hover 用 accent） */
+.tb-ops {
+  flex: none; display: flex; align-items: center;
+  border: 1px solid var(--hairline); border-radius: 8px;
+  background: var(--card-bg); overflow: hidden;
+}
+/* 胶囊内按钮收成桌面同款 32×28（独立版全局 icon-btn 是 34×34，偏大） */
+.tb-ops .icon-btn { border-radius: 0; width: 32px; height: 28px; }
+.tb-ops .icon-btn:hover { background: var(--accent-tint); color: var(--accent); }
+/* 胶囊内分隔线（对齐桌面 aclist__op-divider：1px×16px hairline） */
+.op-divider { flex: none; width: 1px; height: 16px; background: var(--hairline); }
 .icon-btn.danger:hover { color: var(--danger); background: var(--danger-tint); }
 /* 复制成功闪现 √（copyWithFlash 置位 800ms） */
 .icon-btn--copied { color: var(--ok) !important; }
@@ -529,23 +543,35 @@ select.select-chip {
 .rule-row .host { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ============ 锁屏 ============ */
+/* 背景对齐桌面 unlock：品牌色 radial 光晕 + 内容底色 */
 .lock-view {
-  position: absolute; inset: 0; background: var(--content-bg); z-index: 80;
+  position: absolute; inset: 0; z-index: 80;
+  background:
+    radial-gradient(600px 300px at 20% -10%, var(--accent-tint), transparent 60%),
+    var(--content-bg);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   animation: fade-in 0.18s;
+}
+/* 白卡对齐桌面 unlock__card：380px 卡片浮起，表单内容收进卡内 */
+.lock-card {
+  width: 380px; padding: 36px 36px 30px; border-radius: 16px;
+  background: var(--card-bg); border: 1px solid var(--hairline);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, 0.1);
+  display: flex; flex-direction: column; align-items: center;
 }
 /* 对齐桌面 unlock__logo：纯 Logo 无色块，drop-shadow 浮起 */
 .lock-badge {
   width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.08)); margin-bottom: 18px;
 }
-.lock-title { font-size: 22px; font-weight: 700; letter-spacing: 0.2px; }
-.lock-sub { font-size: 13px; color: var(--label-2); margin: 8px 0 26px; }
+.lock-title { font-size: 20px; font-weight: 650; letter-spacing: 0.2px; }
+.lock-sub { font-size: 13px; color: var(--label-2); margin: 8px 0 24px; text-align: center; }
 .lock-input {
-  width: 280px; height: 40px; border-radius: 10px; border: 1px solid var(--input-border);
+  width: 100%; height: 40px; border-radius: 8px; border: 1px solid var(--input-border);
   background: var(--input-bg); padding: 0 14px; display: flex; align-items: center; gap: 10px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
+.lock-input + .lock-input { margin-top: 12px; }
 .lock-input:focus-within { border-color: var(--input-focus); box-shadow: 0 0 0 3px var(--focus-ring); }
 .lock-input.shake { animation: shake 0.3s; border-color: var(--danger); }
 @keyframes shake { 0%, 100% { transform: none; } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
@@ -555,12 +581,12 @@ select.select-chip {
 }
 .lock-input .icon-btn { width: 26px; height: 26px; border-radius: 6px; }
 .lock-btn {
-  width: 280px; height: 40px; margin-top: 12px; border-radius: 10px;
+  width: 100%; height: 40px; margin-top: 14px; border-radius: 8px;
   background: var(--accent); color: #fff; border: none; font-size: 14px; font-weight: 600; cursor: pointer;
 }
 .lock-btn:hover { background: var(--accent-hover); }
 .lock-err { font-size: 12px; color: var(--danger); margin-top: 10px; min-height: 16px; }
-.lock-hint { font-size: 11.5px; color: var(--label-3); margin-top: 14px; }
+.lock-hint { font-size: 11.5px; color: var(--label-3); margin-top: 14px; text-align: center; }
 .lock-foot { position: absolute; bottom: 16px; width: 100%; text-align: center; font-size: 11px; color: var(--label-3); }
 .lock-link { margin-top: 16px; font-size: 12.5px; color: var(--label-2); background: none; border: none; cursor: pointer; text-decoration: underline; }
 .lock-link:hover { color: var(--accent); }

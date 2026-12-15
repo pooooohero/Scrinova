@@ -49,6 +49,7 @@ export function openFormModal(acc, presetLabel = '') {
   const isEdit = !!acc
   const { close, body } = openModal({
     title: isEdit ? '编辑账号' : '新增账号',
+    dismissible: false, // 表单类禁遮罩关闭（对齐桌面终版）：误触不丢已填内容
     onClose: () => {},
   })
   body.classList.add('modal-form')

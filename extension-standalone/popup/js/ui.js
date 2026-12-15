@@ -140,6 +140,10 @@ export function avatarColorOf(seed) {
 // key = hostPort（与 background 持久缓存同键）；值 = dataUrl 或 img 直连可用 URL，
 // 两者都能直接作 img.src。primeFavCache 在 popup 启动时由 app.js 拉全量灌入。
 const favMemCache = new Map()
+// img 节点池：key = memKey，值 = 已设置 src 的 img 元素。列表/侧栏重建时把池中
+// 节点直接搬进新 DOM（appendChild 移动节点 = 不重发请求、不重解码，图标零闪烁）。
+// 消费式取用（命中即删），load 成功归还；同 key 新建时 load 完成后覆盖旧引用。
+const favNodePool = new Map()
 
 export function primeFavCache(payload) {
   if (!payload || typeof payload !== 'object') return
@@ -174,6 +178,19 @@ export function faviconTile(seed, url, size = 26) {
       memKey = u2.host
     } catch { origin = '' }
     if (origin) {
+      // 节点池命中：cloneNode 复用已解码 img——同 URL 不重发请求，浏览器解码
+      // 缓存命中近乎同帧绘制 → 重建列表时图标零闪烁。池节点永驻（不消费），
+      // 同 key 多行同屏各自 clone；入池条件 = load 成功（complete 保证），
+      // 故 clone 无需挂监听器
+      const pooled = memKey ? favNodePool.get(memKey) : null
+      if (pooled && pooled.complete && pooled.naturalWidth > 0) {
+        const reuse = pooled.cloneNode(false)
+        box.appendChild(reuse)
+        box.style.background = 'transparent'
+        const l = box.firstChild
+        if (l && l !== reuse) l.style.visibility = 'hidden'
+        return box
+      }
       // 与桌面 fetchFavicon 同构：background 抓取（含路径前缀 / HTML link 解析 /
       // 备选协议）转 data URL，img 零网络加载——绕开 popup 直连的证书/Referer 等问题
       const img = h('img', { alt: '', class: 'kn-fav__img' })
@@ -187,6 +204,7 @@ export function faviconTile(seed, url, size = 26) {
         // 记入内存缓存（下次同会话渲染同步命中）；img 直连探测成功
         //（src 是网络 URL 而非 SW 的 dataUrl）→ 上报 SW 记住可用地址
         if (memKey) favMemCache.set(memKey, img.src)
+        if (memKey) favNodePool.set(memKey, img)
         if (!img.src.startsWith('data:')) {
           try { chrome.runtime.sendMessage({ type: 'kn-favicon-ok', payload: { url, favUrl: img.src } }) } catch { /* 忽略 */ }
         }
@@ -195,6 +213,7 @@ export function faviconTile(seed, url, size = 26) {
         // 直连回退链：候选逐个下探；全部失败移除 img 回字母块
         if (ci < candidates.length) { img.src = candidates[ci++]; return }
         img.remove()
+        if (memKey) favNodePool.delete(memKey)
         if (memKey && !img.src.startsWith('data:') && favMemCache.get(memKey) === img.src) {
           favMemCache.delete(memKey) // 失效地址清缓存，下次重新探测
         }
@@ -267,7 +286,7 @@ export function closeAllModals() {
 }
 
 /** 打开一个模态（可叠加），返回 {close, body}；自定义内容由调用方构建 */
-export function openModal({ title, small, onClose }) {
+export function openModal({ title, small, onClose, dismissible = true }) {
   const root = modalRoot()
   let closed = false
   const entry = { close: null }
@@ -295,9 +314,13 @@ export function openModal({ title, small, onClose }) {
   root.appendChild(mask)
   modalStack.push(entry)
   ensureKeyHandler()
-  mask.addEventListener('mousedown', (e) => {
-    if (e.target === mask) close(null)
-  })
+  // 点遮罩关闭（对齐桌面终版：表单/分享类弹窗禁遮罩关闭防误触丢输入，
+  // 调用方传 dismissible:false；确认/提示/设置类默认可关）
+  if (dismissible) {
+    mask.addEventListener('mousedown', (e) => {
+      if (e.target === mask) close(null)
+    })
+  }
   return { close, body }
 }
 

@@ -523,10 +523,11 @@ pub async fn export_extension_bundle(
     with_vault(&state, |v| v.export_extension_bundle(&path, &password))
 }
 
-/// 「打开并填充」交接：记录账号（120s 内扩展首次匹配即只返回该账号并消费）
+/// 「打开并填充」交接：登记账号 + 一次性 token（120s 内扩展带该 token 的 get
+/// 才消费，token 同步拼到打开的 URL 上 ?scrfill=…）
 #[tauri::command]
-pub fn set_desktop_pending_fill(account_id: String) {
-    crate::bridge::set_desktop_pending_fill(account_id)
+pub fn set_desktop_pending_fill(account_id: String, token: String) {
+    crate::bridge::set_desktop_pending_fill(account_id, token)
 }
 
 #[tauri::command]

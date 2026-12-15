@@ -113,6 +113,17 @@ export function openSettingsModal() {
   // ---------- 自动填充 ----------
   function paneAutofill() {
     paneEl.appendChild(sec('填充行为'))
+    // 自动填充开关（顶层镜像键，content.js 直读；默认开 = 刷新/进入登录页即填已存账号）
+    const f = h('button', { class: 'toggle' })
+    chrome.storage.local.get({ autoFill: true }, (o) => f.classList.toggle('on', o.autoFill !== false))
+    f.addEventListener('click', () => {
+      chrome.storage.local.get({ autoFill: true }, (o) => {
+        const next = !(o.autoFill !== false)
+        chrome.storage.local.set({ autoFill: next })
+        f.classList.toggle('on', next)
+        toast(next ? '已开启自动填充' : '已关闭自动填充；仍可点击输入框从下拉选择账号')
+      })
+    })
     const t = h('button', { class: 'toggle' })
     chrome.storage.local.get({ autoSubmit: true }, (o) => t.classList.toggle('on', o.autoSubmit !== false))
     t.addEventListener('click', () => {
@@ -123,7 +134,8 @@ export function openSettingsModal() {
       })
     })
     paneEl.appendChild(card(
-      row('填充后自动登录', '关闭后仅填字段，登录按钮交给你手动点击', t),
+      row('自动填充登录框', '打开登录页 / 刷新页面时自动填入已存账号；关闭后点击输入框仍可从下拉选择', f),
+      row('填充后自动登录', '填充完成后自动点击登录按钮（有滑块/验证码时不会代点）；关闭后登录按钮交给你手动点击', t),
     ))
     paneEl.appendChild(sec('桌面端联动', 'margin-top:14px'))
     paneEl.appendChild(card(
@@ -198,6 +210,47 @@ export function openSettingsModal() {
     ))
   }
 
+  /** 带 8s 超时的 fetch（github.com 在弱网/代理下可能长时间不响应，不能挂住 popup） */
+  function fetchWithTimeout(u, opts = {}, ms = 8000) {
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), ms)
+    return fetch(u, { ...opts, signal: ctl.signal }).finally(() => clearTimeout(timer))
+  }
+
+  /**
+   * 查最新版本 tag。主通道走 github.com 的 releases/latest——它 302 到
+   * /releases/tag/<tag>，fetch 跟随后 resp.url 即最终地址，从里面提取版本号。
+   * 不碰 api.github.com：匿名限额 60 次/小时/IP，共享代理出口极容易 403。
+   * API 仅作兜底（主通道被墙/超时/解析失败时），403 时给出限流文案。
+   */
+  async function fetchLatestTag() {
+    try {
+      const resp = await fetchWithTimeout('https://github.com/pooooohero/Scrinova/releases/latest', {
+        redirect: 'follow',
+        headers: { Accept: 'text/html' },
+      })
+      const m = /\/releases\/tag\/([^/?#]+)/.exec(resp.url || '')
+      if (m) return decodeURIComponent(m[1])
+      // 未 302（仓库暂无正式 release 时停在列表页）：抓页面里首个 tag 链接兜底
+      if (resp.ok) {
+        const html = await resp.text()
+        const m2 = /\/releases\/tag\/([^"'/?#]+)/.exec(html)
+        if (m2) return decodeURIComponent(m2[1])
+      }
+    } catch {
+      /* 主通道网络层失败：落到 API 兜底 */
+    }
+    const resp = await fetchWithTimeout('https://api.github.com/repos/pooooohero/Scrinova/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' },
+    })
+    if (!resp.ok) {
+      if (resp.status === 403) throw new Error('GitHub 接口限流（匿名 60 次/小时/IP），请稍后再试')
+      throw new Error(`HTTP ${resp.status}`)
+    }
+    const data = await resp.json()
+    return String(data.tag_name || '').trim()
+  }
+
   /** 拉取 GitHub Releases 最新版本并与 manifest 版本比较（公开仓库，无需凭证） */
   async function checkExtUpdate(descEl, goBtn, checkBtn) {
     descEl.textContent = '正在检查…'
@@ -205,12 +258,8 @@ export function openSettingsModal() {
     checkBtn.disabled = true
     const cur = chrome.runtime.getManifest().version
     try {
-      const resp = await fetch('https://api.github.com/repos/pooooohero/Scrinova/releases/latest', {
-        headers: { Accept: 'application/vnd.github+json' },
-      })
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-      const data = await resp.json()
-      const latest = String(data.tag_name || '').replace(/^[vV]/, '').trim()
+      const raw = await fetchLatestTag()
+      const latest = String(raw || '').replace(/^[vV]/, '').trim()
       if (!latest) throw new Error('响应缺少版本号')
       if (isNewer(latest, cur)) {
         descEl.textContent = `发现新版本 ${latest}，前往 Releases 页下载新的 zip 重新加载`

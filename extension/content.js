@@ -4,21 +4,87 @@
 // 检测到图形验证码时给出提示（无法自动完成的部分交给用户）。
 
 (function () {
-  if (window.__knLoaded) return
-  window.__knLoaded = true
+  // ---------- 僵尸防护 ----------
+  // 扩展重载/更新后，旧页面里驻留的旧脚本（定时器/监听器仍在跑）的 chrome.runtime
+  // 通道已随旧 context 销毁，任何 runtime 调用都会抛 "Extension context invalidated"。
+  // 约定：健康脚本每 5s 续期 window.__knAlive；新脚本注入时看到 15s 内的新鲜心跳则
+  // 退让，看到陈旧残留（僵尸无法续期）则接管。检测到失效即 retire()：停活动循环、
+  // 清注入标志，给重载后的新脚本让路。
+  if (Number(window.__knAlive) && Date.now() - Number(window.__knAlive) < 15000) return
+  window.__knAlive = Date.now()
+
+  let ctxDead = false
+  const retireJobs = []
+
+  function extCtxValid() {
+    try {
+      return !!(chrome.runtime && chrome.runtime.id)
+    } catch {
+      return false
+    }
+  }
+
+  function retire() {
+    if (ctxDead) return
+    ctxDead = true
+    for (const job of retireJobs) {
+      try { job() } catch { /* 忽略 */ }
+    }
+    try { delete window.__knAlive } catch { window.__knAlive = 0 }
+  }
+
+  // 心跳：健康续牌；发现通道失效立即自杀（不依赖「恰好再调一次 send」）
+  const hbTimer = window.setInterval(() => {
+    if (!extCtxValid()) {
+      retire()
+      return
+    }
+    window.__knAlive = Date.now()
+  }, 5000)
+  retireJobs.push(() => window.clearInterval(hbTimer))
 
   // ---------- 基础工具 ----------
 
   function send(payload) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: 'kn-request', payload }, (resp) => {
-        if (chrome.runtime.lastError) {
-          resolve({ ok: false, error: chrome.runtime.lastError.message })
-        } else {
-          resolve(resp || { ok: false, error: 'no response' })
-        }
-      })
+      if (!extCtxValid()) return resolve({ ok: false, error: 'ext-invalid' })
+      try {
+        chrome.runtime.sendMessage({ type: 'kn-request', payload }, (resp) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message })
+          } else {
+            resolve(resp || { ok: false, error: 'no response' })
+          }
+        })
+      } catch {
+        // context invalidated：扩展已重载/更新，本脚本随即退役
+        resolve({ ok: false, error: 'ext-invalid' })
+      }
     })
+  }
+
+  /** 桌面端「打开并填充」的一次性桥接标记（?scrfill=<hex>）：get 带上它，
+      bridge 校验一致才收敛为单账号返回（fill:true）——不带 token 的常规 get
+      不再消费桌面 pending，防止 120s 内误触发其他页面 */
+  function readFillToken() {
+    try {
+      const t = new URLSearchParams(window.location.search).get('scrfill')
+      return t && /^[a-f0-9]{16,64}$/i.test(t) ? t : ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** 桥接完成后从地址栏清掉标记（replaceState，不触发导航 / 不留历史） */
+  function stripFillToken() {
+    try {
+      const u = new URL(window.location.href)
+      if (!u.searchParams.has('scrfill')) return
+      u.searchParams.delete('scrfill')
+      window.history.replaceState(null, '', u.pathname + u.search + u.hash)
+    } catch {
+      /* 忽略 */
+    }
   }
 
   // 注意：这里**不**排除 readOnly —— 不少站点给账号/密码框加 readonly 挡自动填充，
@@ -944,6 +1010,7 @@
   }
 
   async function tryFill(force) {
+    if (ctxDead) return
     if (autoTried && !force) return
     if (!force && autoAttempts >= 4) return
     const f = classifyInputs()
@@ -961,7 +1028,15 @@
     if (!force && !f.pwd && !f.code && !loginContextNear(f.user)) return
     autoTried = true
 
-    const res = await send({ type: 'get', url: location.href })
+    // 桌面端「打开并填充」的一次性标记在场时 get 带上（bridge 按 token 消费
+    // pending 收敛单账号）；常规 get 不带 token，不会消费桌面 pending
+    const desktopToken = readFillToken()
+    const res = await send(
+      desktopToken
+        ? { type: 'get', url: location.href, fill_token: desktopToken }
+        : { type: 'get', url: location.href },
+    )
+    if (res && res.ok && desktopToken) stripFillToken()
     if (!res.ok) {
       if (force) {
         const map = {
@@ -1044,7 +1119,7 @@
   let saveBusy = false
 
   function scheduleSaveCapture() {
-    if (saveBusy || anchorBox) return
+    if (ctxDead || saveBusy || anchorBox) return
     window.clearTimeout(saveTimer)
     saveTimer = window.setTimeout(runSaveCapture, 500)
   }
@@ -1325,6 +1400,7 @@
   document.addEventListener(
     'focusin',
     (e) => {
+      if (ctxDead) return
       const el = e.target
       if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly) return
       const t = (el.type || 'text').toLowerCase()
@@ -1390,6 +1466,12 @@
     debounce = window.setTimeout(() => tryFill(false), 800)
   })
   mo.observe(document.documentElement, { childList: true, subtree: true })
+
+  // 僵尸退役时停掉启动期循环（心跳已在头部自注销）
+  retireJobs.push(() => {
+    window.clearInterval(bootTimer)
+    mo.disconnect()
+  })
 
   // popup 手动触发：强制重试 / 诊断字段
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

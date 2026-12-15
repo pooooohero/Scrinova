@@ -1,9 +1,10 @@
 // Scrinova 独立版扩展 - background service worker
-// 填充链路请求（get/totp/update/save）混合数据源：桌面端程序运行并解锁时优先
-// Native Messaging 实时取桌面金库（与正式扩展行为一致，网页自动填充开箱即用）；
-// 桌面端不可用（未装宿主/未运行）回退本机加密保险库（core/localapi.js）。
-// 桌面端「已锁定」视为显式状态直接透传（不回退本机，与正式扩展语义一致）。
-// popup「打开并填充」交接（pending fill）永远走本机金库消费，不被桌面数据截胡。
+// 填充数据面 = 本机加密保险库（core/localapi.js），**不做任何常规 Native
+// Messaging 探测**。唯一桥接时机：桌面端「打开并填充」——桌面把账号 + 一次性
+// token 登记到 bridge 并打开带 ?scrfill=<token> 的网页，content.js 读到 token 后
+// get 带 fill_token 才经 NM 取桌面数据（bridge 校验 token 一致才返回 fill:true
+// 收敛单账号）；该账号后续 totp（payload.desktop 标记）也走桌面端（本机无该 id）。
+// popup「打开并填充」交接（pending fill）永远走本机金库消费。
 
 import { handleLocal } from './core/localapi.js'
 import * as vault from './core/vault.js'
@@ -95,25 +96,25 @@ chrome.runtime.onStartup.addListener(nmDropPort)
 chrome.runtime.onInstalled.addListener(nmDropPort)
 
 /**
- * 请求路由（数据源规则，用户定稿）：
- * - 桌面端+独立版：**只保证桌面端「打开并填充」的跳转填充通信**——NM get 命中
- *   bridge 侧 pending（fill:true）时才用桌面数据（收敛单账号，src=desktop）；
- *   未命中即回退本机金库（不用桌面常规数据）
+ * 请求路由（数据源规则，用户定稿 2026-12-15）：
+ * - 独立版**零常规 NM 探测**：常规自动填充 / 手动填充 / save / update / status
+ *   一律本机金库，数据语义不与桌面混用
+ * - 唯一桥接时机 = 桌面端「打开并填充」：桌面登记账号 + 一次性 token 到 bridge
+ *   并打开带 ?scrfill=<token> 的页面，content.js 读到 token 后 get 带 fill_token
+ *   才走 NM（bridge 校验 token 一致才返回 fill:true 收敛单账号，src=desktop）
  * - 交接账号的后续 totp（payload.desktop 标记）也走桌面端（本机无该账号 id）
- * - 其余一切请求（常规自动填充 / 手动填充 / save / update / status）一律本机金库，
- *   独立版数据语义不与桌面混用
  * - popup「打开并填充」交接（pending fill）永远走本机金库消费
  */
 async function routeRequest(payload) {
   const type = payload && payload.type
-  if (type === 'get' && !(await vault.hasPendingFill())) {
+  if (type === 'get' && payload.fill_token) {
     const res = await nmRequest(payload)
     if (res && res.ok && res.fill) {
       normalizeDesktopAccounts(res)
       res.src = 'desktop'
       return res
     }
-    // 未命中桌面交接（常规匹配 / 失败）：一律回退本机，不采用桌面常规数据
+    // token 带了但未命中（过期 / token 不符 / 账号不匹配）：回退本机金库
     return local(payload)
   }
   if (type === 'totp' && payload.desktop) {

@@ -152,14 +152,14 @@ function rowTitle(item: AccountListItem, sec: Sec): string {
   return item.title
 }
 function rowSub(item: AccountListItem, sec: Sec): string {
-  // 应用视图：副标题 = 非组标签灰字（· 分隔，有额外信息才显示，无则单行——
-  // 应用名页头已有、组头已标标签，不再兜底重复）。标签只以灰字元数据呈现，色条统一保留给分组头。
+  // 应用视图：副标题 = 非组标签灰字（· 分隔）；无标签时回退应用名——行结构
+  // 统一两行制不再塌陷，应用名页头虽有但行内归属一眼可见（用户定稿 2026-12-15）
   if (isAppScope.value) {
     const tags = subTags(item, sec)
-    return tags.length ? tags.join(' · ') : ''
+    return tags.length ? tags.join(' · ') : (item.title || '')
   }
-  // 标签视图分组时应用名已在组头，副标题空（单行）
-  if (store.view === 'tag' && sec.title) return ''
+  // 标签视图分组：组头已标标签，副标题回退应用名（保持两行制）
+  if (store.view === 'tag' && sec.title) return item.title || ''
   return item.username || '—'
 }
 
@@ -394,9 +394,16 @@ async function openFirst(item: AccountListItem) {
       actions.toast('该账号没有地址')
       return
     }
-    await openUrl(normalizeUrl(target))
-    // 「打开并填充」交接：120s 内扩展首次匹配即只填该账号（剪贴板兜底保留）
-    if (full.id) api.setDesktopPendingFill(full.id).catch(() => {})
+    // 「打开并填充」交接：随机一次性 token 登记到 bridge 并拼到打开 URL
+    // （?scrfill=…）——扩展只在页面 URL 带 token 时才经 Native Messaging 取
+    // 该账号（120s 内有效，填充后扩展会清掉地址栏标记）
+    let openTarget = normalizeUrl(target)
+    if (full.id) {
+      const token = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/-/g, '')
+      api.setDesktopPendingFill(full.id, token).catch(() => {})
+      openTarget += (openTarget.includes('?') ? '&' : '?') + 'scrfill=' + token
+    }
+    await openUrl(openTarget)
     if (full.username) {
       await actions.copyPlain(full.username, '账号')
       if (full.password) {

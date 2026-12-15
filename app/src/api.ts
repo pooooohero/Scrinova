@@ -282,8 +282,8 @@ export const api = {
   importVault: (path: string, password: string) => invoke<void>('import_vault', { path, password }),
   exportExtensionBundle: (path: string, password: string) =>
     invoke<number>('export_extension_bundle', { path, password }),
-  setDesktopPendingFill: (accountId: string) =>
-    invoke<void>('set_desktop_pending_fill', { accountId }),
+  setDesktopPendingFill: (accountId: string, token: string) =>
+    invoke<void>('set_desktop_pending_fill', { accountId, token }),
 
   webdavTest: (url: string, username: string, password: string) =>
     invoke<void>('webdav_test', { url, username, password }),

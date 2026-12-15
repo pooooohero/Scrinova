@@ -47,6 +47,24 @@ function firstUrlForApp(appName) {
   return acc ? acc.urls[0].url : null
 }
 
+/** 当前视图键（与行 dataset.view 同构） */
+export function viewKey() {
+  const v = store.view
+  if (v.type === 'app') return 'app:' + v.name
+  if (v.type === 'tag') return 'tag:' + v.name
+  if (v.type === 'trash') return 'trash'
+  return 'all'
+}
+
+/** 只同步侧栏选中态（不全量重建 DOM）：点击菜单零重绘 = 图标零闪烁、
+    滚动零跳动。全量 renderSidebar 只留给聚合数据 / 折叠态变化。 */
+export function syncSidebarSelection() {
+  const key = viewKey()
+  document.querySelectorAll('#sidenav .sn-row').forEach((el) => {
+    el.classList.toggle('is-on', el.dataset.view === key)
+  })
+}
+
 export function renderSidebar() {
   const nav = document.getElementById('sidenav')
   // 全量重建会重置滚动位置——切换菜单不跳顶（抖动修复之一）
@@ -86,11 +104,12 @@ export function renderSidebar() {
     h('div', { class: 'sn-fixed' },
       h('button', {
         class: `sn-row ${isAll ? 'is-on' : ''}`,
+        'data-view': 'all',
         title: collapsed ? '全部项目' : undefined,
         onclick: () => {
           if (store.view.type === 'all') return // 当前视图重复点击：不重绘防抖动
           store.view = { type: 'all' }
-          renderSidebar()
+          syncSidebarSelection()
           emit('renderList')
         },
       },
@@ -111,11 +130,12 @@ export function renderSidebar() {
       scroll.appendChild(
         h('button', {
           class: `sn-row ${isOn ? 'is-on' : ''}`,
+          'data-view': 'app:' + app.name,
           title: collapsed ? app.name : undefined,
           onclick: () => {
             if (isOn) return // 当前视图重复点击：不重绘防抖动
             store.view = { type: 'app', name: app.name }
-            renderSidebar()
+            syncSidebarSelection()
             emit('renderList')
           },
           oncontextmenu: (e) => { e.preventDefault(); appMenu(e, app.name) },
@@ -129,7 +149,7 @@ export function renderSidebar() {
   }
   if (tags.length && !collapsed) {
     const tagsClosed = !!store.settings.tagsCollapsed
-    const sec = h('div', { class: `sn-sec ${tagsClosed ? 'is-closed' : ''}`, style: 'cursor:pointer' },
+    const sec = h('div', { class: `sn-sec clickable ${tagsClosed ? 'is-closed' : ''}` },
       h('span', { style: 'display:flex;align-items:center' }, '标签'),
       h('span', { class: 'caret', style: 'display:flex' }, icon('chevR', 11)),
       h('span', { class: 'sp' }),
@@ -148,11 +168,12 @@ export function renderSidebar() {
       scroll.appendChild(
         h('button', {
           class: `sn-row ${isOn ? 'is-on' : ''}`,
+          'data-view': 'tag:' + t.name,
           title: collapsed ? '#' + t.name : undefined,
           onclick: () => {
             if (isOn) return // 当前视图重复点击：不重绘防抖动
             store.view = { type: 'tag', name: t.name }
-            renderSidebar()
+            syncSidebarSelection()
             emit('renderList')
           },
           oncontextmenu: (e) => { e.preventDefault(); tagMenu(e, t.name) },
@@ -188,11 +209,12 @@ export function renderSidebar() {
   bottom.appendChild(
     h('button', {
       class: `sn-row ${store.view.type === 'trash' ? 'is-on' : ''}`,
+      'data-view': 'trash',
       title: collapsed ? '回收站' : undefined,
       onclick: () => {
         if (store.view.type === 'trash') return // 当前视图重复点击：不重绘防抖动
         store.view = { type: 'trash' }
-        renderSidebar()
+        syncSidebarSelection()
         emit('renderList')
       },
     },
@@ -272,7 +294,7 @@ function appMenu(e, name) {
 
 function tagMenu(e, name) {
   openCtxMenu(e.clientX, e.clientY, [
-    { label: '筛选该标签', icon: 'tag', onClick: () => { store.view = { type: 'tag', name }; renderSidebar(); emit('renderList') } },
+    { label: '筛选该标签', icon: 'tag', onClick: () => { store.view = { type: 'tag', name }; syncSidebarSelection(); emit('renderList') } },
     { label: '复制标签名', icon: 'copy', onClick: () => copyText(name, '已复制标签名') },
     { divider: true },
     {
