@@ -352,6 +352,7 @@ export function promptModal({ title, label, value = '', placeholder = '', messag
     const { close, body } = openModal({ title, small: true, onClose: () => resolve(null) })
     if (message) body.appendChild(h('div', { class: 'modal-msg' }, message))
     const input = h('input', {
+      class: 'field__input',
       type: password ? 'password' : 'text',
       value,
       placeholder,

@@ -4,7 +4,15 @@ import { getVersion } from '@tauri-apps/api/app'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { save } from '@tauri-apps/plugin-dialog'
 import { api, passwordStrength, type BackupStatus, type Settings } from '../api'
-import { check, relaunch, openReleasesPage, type Update } from '../updater'
+import { openReleasesPage } from '../updater'
+import {
+  updCenter,
+  updCheck,
+  updDownload,
+  updPct,
+  updProgressText,
+  updRestart,
+} from '../updateCenter'
 import { clearServerFaviconCache } from '../favicon'
 import { openPrompt } from '../dialog'
 import { actions, store } from '../store'
@@ -421,112 +429,14 @@ async function submitChangePw() {
   }
 }
 
-// 软件更新页：应用内自动更新（tauri-plugin-updater）
+// 软件更新页：检查/下载/重启共用 updateCenter 状态机（与标题栏更新卡片同源，避免重复下载）
 const appVersion = ref('')
-type UpdState = 'idle' | 'checking' | 'uptodate' | 'available' | 'downloading' | 'installed'
-const updState = ref<UpdState>('idle')
-const updVersion = ref('')
-const updNotes = ref('')
-const updError = ref('')
-const dlPct = ref(0)
-// 下载/安装阶段区分：Progress 收满字节后安装器静默运行，期间无进度事件
-const updPhase = ref<'dl' | 'install' | 'done'>('dl')
-const dlGot = ref(0)
-const dlTotal = ref(0)
-const dlBytes = computed(() =>
-  dlTotal.value > 0 ? `${(dlGot.value / 1048576).toFixed(1)} / ${(dlTotal.value / 1048576).toFixed(1)} MB` : '',
-)
-let updUpdate: Update | null = null
-// WorkBuddy 式体验：安装完成后自动重启进新版本；relaunch 失败才回退到手动按钮
-const autoRestarting = ref(false)
-const autoRestartFailed = ref(false)
-
-async function autoRestart() {
-  autoRestarting.value = true
-  window.setTimeout(async () => {
-    try {
-      await relaunch()
-    } catch {
-      autoRestarting.value = false
-      autoRestartFailed.value = true
-    }
-  }, 1800)
-}
 
 async function loadVersion() {
   try {
     appVersion.value = await getVersion()
   } catch {
     appVersion.value = ''
-  }
-}
-
-async function checkUpdate() {
-  updError.value = ''
-  updState.value = 'checking'
-  try {
-    const u = await check()
-    if (u) {
-      updUpdate = u
-      updVersion.value = u.version
-      updNotes.value = (u.body ?? '').trim()
-      updState.value = 'available'
-    } else {
-      updUpdate = null
-      updState.value = 'uptodate'
-    }
-  } catch (e) {
-    updState.value = 'idle'
-    updError.value = typeof e === 'string' ? e : '无法连接更新源，请稍后重试'
-  }
-}
-
-/** 下载并静默安装新版本；完成后由用户点击重启生效 */
-async function installUpdate() {
-  const u = updUpdate
-  if (!u || updState.value !== 'available') return
-  updState.value = 'downloading'
-  dlPct.value = 0
-  updPhase.value = 'dl'
-  dlGot.value = 0
-  dlTotal.value = 0
-  let total = 0
-  let received = 0
-  try {
-    await u.downloadAndInstall((event) => {
-      if (event.event === 'Started') {
-        total = event.data.contentLength ?? 0
-        dlTotal.value = total
-        dlGot.value = 0
-        updPhase.value = 'dl'
-      } else if (event.event === 'Progress') {
-        received += event.data.chunkLength
-        dlGot.value = received
-        if (total > 0) dlPct.value = Math.min(99, Math.round((received / total) * 100))
-        // 字节收满即进入安装阶段（NSIS 静默安装运行期间没有进度事件，满格脉冲示意）
-        if (total > 0 && received >= total) {
-          dlPct.value = 100
-          updPhase.value = 'install'
-        }
-      } else if (event.event === 'Finished') {
-        dlPct.value = 100
-        updPhase.value = 'done'
-        updState.value = 'installed'
-        // 安装完成自动重启进新版本（relaunch 失败则回退手动按钮）
-        void autoRestart()
-      }
-    })
-  } catch (e) {
-    updState.value = 'available'
-    updError.value = typeof e === 'string' ? e : '下载或安装失败，请重试'
-  }
-}
-
-async function restartToUpdate() {
-  try {
-    await relaunch()
-  } catch {
-    /* 重启失败保持原状，用户可手动重开应用 */
   }
 }
 
@@ -591,9 +501,9 @@ async function doRestore() {
   }
 }
 
-// 首次切到「软件更新」页自动检查一次
+// 首次切到「软件更新」页自动检查一次（共用状态机；已有检查结果则不重复联网）
 watch(pane, (p) => {
-  if (p === 'update' && updState.value === 'idle' && !updError.value) void checkUpdate()
+  if (p === 'update' && (updCenter.state === 'idle' || updCenter.state === 'error')) void updCheck('pane')
 })
 
 function openRepo() {
@@ -983,61 +893,60 @@ onMounted(() => {
               </div>
               <div class="set-row">
                 <div class="set-main">
+                  <div class="set-name">自动检查更新</div>
+                </div>
+                <button
+                  class="switch"
+                  :class="{ off: !form.auto_update_check }"
+                  role="switch"
+                  :aria-checked="form.auto_update_check"
+                  @click="form.auto_update_check = !form.auto_update_check"
+                >
+                  <span class="switch__knob" />
+                </button>
+              </div>
+              <div class="set-row">
+                <div class="set-main">
                   <div class="set-name">检查更新</div>
-                  <div class="set-desc" v-if="updState === 'available'">
-                    <span class="about__new-text">发现新版本{{ appVersion ? `：${appVersion} → ${updVersion}` : ` ${updVersion}` }}</span>
+                  <div class="set-desc" v-if="updCenter.state === 'available'">
+                    <span class="about__new-text">发现新版本{{ appVersion ? `：${appVersion} → ${updCenter.version}` : ` ${updCenter.version}` }}</span>
                   </div>
-                  <div class="set-desc set-ok" v-else-if="updState === 'uptodate'">已是最新版本</div>
-                  <div class="set-desc set-warn" v-else-if="updError">{{ updError }}</div>
-                  <div class="set-desc" v-else-if="updState === 'checking'">正在检查…</div>
+                  <div class="set-desc set-ok" v-else-if="updCenter.state === 'uptodate'">已是最新版本</div>
+                  <div class="set-desc set-warn" v-else-if="updCenter.state === 'error'">{{ updCenter.error }}</div>
+                  <div class="set-desc" v-else-if="updCenter.state === 'checking'">正在检查…</div>
                   <div class="set-desc" v-else>尚未检查</div>
-                  <div class="upd-notes" v-if="updNotes && updState === 'available'">{{ updNotes }}</div>
-                  <div class="upd-progress" v-if="updState === 'downloading' || updState === 'installed'">
+                  <div class="set-desc set-warn" v-if="updCenter.error && updCenter.state === 'available'">{{ updCenter.error }}</div>
+                  <div class="upd-notes" v-if="updCenter.notes && updCenter.state === 'available'">{{ updCenter.notes }}</div>
+                  <div class="upd-progress" v-if="updCenter.state === 'downloading' || updCenter.state === 'installing' || updCenter.state === 'ready'">
                     <div class="upd-progress__bar">
                       <div
                         class="upd-progress__fill"
-                        :class="{ 'upd-progress__fill--busy': updState === 'downloading' && updPhase === 'install' }"
-                        :style="{ width: updState === 'downloading' && updPhase === 'install' ? '100%' : dlPct + '%' }"
+                        :class="{ 'upd-progress__fill--busy': updCenter.state === 'installing' }"
+                        :style="{ width: updCenter.state === 'downloading' ? updPct + '%' : '100%' }"
                       />
                     </div>
-                    <span class="upd-progress__pct">
-                      {{
-                        updState === 'installed'
-                          ? autoRestartFailed
-                            ? '安装完成'
-                            : '更新完成，正在重启…'
-                          : updPhase === 'install'
-                            ? '正在安装新版本…'
-                            : dlPct > 0
-                              ? `下载中 ${dlPct}%${dlBytes ? ` · ${dlBytes}` : ''}`
-                              : '准备下载…'
-                      }}
-                    </span>
+                    <span class="upd-progress__pct">{{ updProgressText }}</span>
                   </div>
                 </div>
                 <div class="about__ops">
-                  <button v-if="updState === 'installed' && autoRestartFailed" class="btn btn--primary set-action" @click="restartToUpdate">
-                    <Icon name="refresh" :size="13" /> 重启完成更新
+                  <button v-if="updCenter.state === 'ready'" class="btn btn--primary set-action" @click="updRestart">
+                    <Icon name="refresh" :size="13" /> 立即重启
                   </button>
                   <button
-                    v-else-if="updState === 'available'"
+                    v-else-if="updCenter.state === 'available'"
                     class="btn btn--primary set-action"
-                    :disabled="updState !== 'available'"
-                    @click="installUpdate"
+                    @click="updDownload"
                   >
                     <Icon name="download" :size="13" /> 下载并安装
                   </button>
-                  <button v-else class="btn set-action" :disabled="updState === 'checking'" @click="checkUpdate">
-                    <Icon name="refresh" :size="13" /> {{ updState === 'checking' ? '检查中…' : '检查更新' }}
+                  <button v-else class="btn set-action" :disabled="updCenter.state === 'checking'" @click="updCheck('pane')">
+                    <Icon name="refresh" :size="13" /> {{ updCenter.state === 'checking' ? '检查中…' : '检查更新' }}
                   </button>
                   <button class="btn set-action" @click="openReleasesPage">
                     <Icon name="external" :size="13" /> 前往下载页
                   </button>
                 </div>
               </div>
-            </div>
-            <div class="set-desc upd-auto-hint">
-              应用内更新经 Ed25519 签名校验，从 GitHub Releases 分发；安装后本地数据不受影响。
             </div>
           </template>
 
@@ -1544,12 +1453,6 @@ onMounted(() => {
   min-width: 60px;
   text-align: right;
   flex: none;
-}
-
-.upd-auto-hint {
-  margin: 10px 18px 0;
-  font-size: 11px;
-  color: var(--label-3);
 }
 
 /* 关于页：源仓库链接 + 许可证 */

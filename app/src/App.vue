@@ -24,6 +24,7 @@ import PrivateGate from './components/PrivateGate.vue'
 import ContextMenu from './components/ContextMenu.vue'
 import PromptDialog from './components/PromptDialog.vue'
 import Icon from './components/Icon.vue'
+import { updCheck } from './updateCenter'
 
 function onKeydown(e: KeyboardEvent) {
   actions.touchActivity()
@@ -120,6 +121,19 @@ function checkIdle() {
   }
 }
 
+/** 自动检查更新：启动后首个轮询 tick（约 10s）查一次，此后每 8 小时一次；
+ *  发现新版本由 updateCenter 自动弹出更新卡片（点更新 → 进度条 → 手动重启） */
+const UPD_CHECK_INTERVAL = 8 * 3600_000
+let lastUpdCheck = 0
+
+function checkUpdAuto() {
+  if (store.phase === 'loading') return // 设置尚未加载，避免用默认值误判开关
+  if (!store.settings.auto_update_check) return
+  if (Date.now() - lastUpdCheck < UPD_CHECK_INTERVAL) return
+  lastUpdCheck = Date.now()
+  void updCheck('auto')
+}
+
 onMounted(() => {
   actions.init()
   window.addEventListener('keydown', onKeydown)
@@ -130,6 +144,7 @@ onMounted(() => {
   idleTimer = window.setInterval(() => {
     checkIdle()
     checkAutoSync()
+    checkUpdAuto()
   }, 10_000)
   // 托盘菜单「锁定保险库」→ 走统一锁定流程
   listen('tray-lock', () => {

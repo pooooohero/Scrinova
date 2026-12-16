@@ -106,7 +106,7 @@ async function submit() {
           <p class="unlock__warning" v-if="confirm && password !== confirm">两次输入不一致</p>
           <div class="unlock__notice">
             <Icon name="shield" :size="14" />
-            主密码用于派生加密密钥，一旦丢失将无法找回数据
+            主密码一旦丢失，数据无法找回
           </div>
         </template>
 

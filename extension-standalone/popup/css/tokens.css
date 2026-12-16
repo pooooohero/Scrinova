@@ -65,10 +65,17 @@ html[data-appearance='dark'] {
 }
 
 :root {
+  color-scheme: light;
   --font-sans: -apple-system, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Cascadia Code', ui-monospace, Consolas, monospace;
   --ease-spring: cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+/* 深色模式下让原生控件（select 下拉列表 / date 图标 / 滚动条 / checkbox）
+   跟随主题渲染，避免弹出的下拉列表还是白底 */
+html[data-appearance='dark'] {
+  color-scheme: dark;
 }
 
 /* 磁贴配色（克制灰调，与桌面标签色条同语言） */

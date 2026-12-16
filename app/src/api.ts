@@ -168,6 +168,8 @@ export interface Settings {
   webdav_include_secrets: boolean
   /** 全局呼出快捷键（如 Ctrl+Shift+K）；空 = 禁用 */
   hotkey: string
+  /** 自动检查更新（启动后及每 8 小时联网检查，发现新版本仅提示） */
+  auto_update_check: boolean
 }
 
 /** 单份本地备份快照 */

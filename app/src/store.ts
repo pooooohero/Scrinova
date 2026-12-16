@@ -42,6 +42,7 @@ export const store = reactive({
     hibp_enabled: false,
     private_lock_minutes: 10,
     webdav_include_secrets: false,
+    auto_update_check: true,
   } as Settings,
 
   // 导航：view 决定主列表作用域
@@ -56,6 +57,9 @@ export const store = reactive({
   searchText: '',
   /** 打开设置时直接定位到哪个分区（右键菜单「关于/检查更新」用），消费后清空 */
   settingsPane: '',
+
+  /** 后台/手动检查发现的新版本号（'' = 未知）；标题栏可更新胶囊 + 设置软件更新页共用 */
+  updFound: '',
 
   detail: null as AccountFull | null,
   paletteOpen: false,

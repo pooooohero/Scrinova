@@ -243,10 +243,7 @@ export function openSettingsModal() {
     const resp = await fetchWithTimeout('https://api.github.com/repos/pooooohero/Scrinova/releases/latest', {
       headers: { Accept: 'application/vnd.github+json' },
     })
-    if (!resp.ok) {
-      if (resp.status === 403) throw new Error('GitHub 接口限流（匿名 60 次/小时/IP），请稍后再试')
-      throw new Error(`HTTP ${resp.status}`)
-    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     const data = await resp.json()
     return String(data.tag_name || '').trim()
   }
@@ -260,15 +257,15 @@ export function openSettingsModal() {
     try {
       const raw = await fetchLatestTag()
       const latest = String(raw || '').replace(/^[vV]/, '').trim()
-      if (!latest) throw new Error('响应缺少版本号')
+      if (!latest) throw new Error('empty tag')
       if (isNewer(latest, cur)) {
-        descEl.textContent = `发现新版本 ${latest}，前往 Releases 页下载新的 zip 重新加载`
+        descEl.textContent = `发现新版本 ${latest}`
         goBtn.style.display = ''
       } else {
         descEl.textContent = '已是最新版本'
       }
-    } catch (e) {
-      descEl.textContent = `检查失败：${e && e.message ? e.message : '网络错误'}`
+    } catch {
+      descEl.textContent = '检查更新失败，请稍后再试'
     } finally {
       checkBtn.disabled = false
     }

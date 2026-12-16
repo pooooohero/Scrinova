@@ -1,0 +1,9 @@
+# windows-gnu 工具链：rustc 生成 raw-dylib 导入库需要 dlltool（内部还要调 as.exe），
+# 最终链接需要完整 MinGW gcc。MSYS2 mingw64 提供全套（rustup 自带的 self-contained 缺 as.exe）。
+# 构建时 PATH 需含 D:/develop/environment/msys64/mingw64/bin（dlltool 内部按 PATH 找 as）。
+[target.x86_64-pc-windows-gnu]
+linker = "D:/develop/environment/msys64/mingw64/bin/gcc.exe"
+rustflags = [
+  "-C",
+  "dlltool=D:/develop/environment/msys64/mingw64/bin/dlltool.exe",
+]

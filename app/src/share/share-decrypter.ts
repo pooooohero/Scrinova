@@ -222,7 +222,7 @@ var passInput = document.getElementById('pass');
 async function tryUnlock() {
   var pass = passInput.value;
   if (!pass.trim()) { document.getElementById('err').textContent = '请输入口令'; return; }
-  go.disabled = true; go.textContent = '派生密钥中…';
+  go.disabled = true; go.textContent = '解密中…';
   document.getElementById('err').textContent = '';
   try {
     var c = await unlock(pass);

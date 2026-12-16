@@ -220,6 +220,8 @@ pub struct Settings {
     pub webdav_include_secrets: bool,
     /// 全局呼出快捷键（如 Ctrl+Shift+K）；空 = 禁用
     pub hotkey: String,
+    /// 自动检查更新：启动后及每 8 小时联网检查，发现新版本仅提示（不自动下载）
+    pub auto_update_check: bool,
 }
 
 impl Default for Settings {
@@ -241,6 +243,7 @@ impl Default for Settings {
             private_lock_minutes: 10,
             webdav_include_secrets: false,
             hotkey: "Ctrl+Shift+K".into(),
+            auto_update_check: true,
         }
     }
 }

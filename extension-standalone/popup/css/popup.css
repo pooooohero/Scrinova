@@ -12,6 +12,34 @@ body {
   user-select: none;
 }
 input, textarea { user-select: text; }
+
+/* ---------- 控件全局兜底 ----------
+   任何漏网的原生输入控件（动态弹窗、新增功能忘加 class）都自动套主题
+   外观。:where() 把优先级归零：只作用于完全没有任何样式声明的裸控件，
+   容器式输入框（.lock-input / .sn-search 内部的透明无框 input）等已有
+   规则原样生效，不会出现「容器有框、内部又有框」的嵌套 */
+:where(
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='button']):not([type='submit']):not([type='reset']),
+  textarea,
+  select
+) {
+  background: var(--input-bg);
+  color: var(--label);
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  font: inherit;
+  outline: none;
+}
+:where(input:focus-visible, textarea:focus-visible, select:focus-visible) {
+  border-color: var(--input-focus);
+}
+:where(input[type='range'], input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--accent);
+}
+::placeholder {
+  color: var(--label-3);
+  opacity: 1;
+}
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 /* 站点头像（对齐桌面 kn-fav：favicon 占盒 80%，失败回退首字母色块） */
 .kn-fav { flex: none; position: relative; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; color: #fff; font-weight: 600; line-height: 1; }
@@ -168,8 +196,11 @@ html[data-appearance='dark'] .t-slate { background: #a8b0bd; }
 .icon-btn--copied { color: var(--ok) !important; }
 .icon-btn.small { width: 28px; height: 28px; border-radius: 7px; }
 
-/* 当前页匹配横幅（白卡细边，与桌面卡片语言一致） */
+/* 当前页匹配横幅（白卡细边，与桌面卡片语言一致）；z-index 提到 toolbar
+   的滚入淡出遮罩（::after, z-index:4）之上——横幅紧贴 toolbar 下沿，
+   否则顶部 12px 会被那层渐变罩住发暗 */
 .match-bar {
+  position: relative; z-index: 5;
   flex: none; margin: 0 16px 8px; min-height: 36px; border-radius: 10px;
   background: var(--card-bg); border: 1px solid var(--hairline); display: flex; align-items: center; gap: 8px;
   padding: 4px 6px 4px 12px;

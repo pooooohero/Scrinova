@@ -556,7 +556,7 @@
       if (detectChallenge()) {
         window.clearInterval(challengeWatch)
         noteChallenge()
-        toast('检测到验证码/滑块，请在弹窗内手动完成验证', 'warn')
+        toast('检测到验证码，请先完成验证', 'warn')
       }
     }, 1000)
   }
@@ -862,7 +862,7 @@
         buttons.push({
           label: neverLabel,
           link: true,
-          title: '此站点不再弹出保存/更新询问（可在扩展弹窗里恢复）',
+          title: '不再询问此站点',
           onClick: () => done('never'),
         })
       }
@@ -883,7 +883,7 @@
         close()
         resolve(val)
       }
-      addCardText(body, '本次输入的凭证与 Scrinova 已存不同，要更新哪个账号？', { strong: true })
+      addCardText(body, '本次输入与已存不同，更新哪个账号？', { strong: true })
       for (const acc of candidates) {
         const b = document.createElement('button')
         b.type = 'button'
@@ -906,7 +906,7 @@
         {
           label: '此站点不再询问',
           link: true,
-          title: '此站点不再弹出保存/更新询问（可在扩展弹窗里恢复）',
+          title: '不再询问此站点',
           onClick: () => done('never'),
         },
       ])
@@ -977,7 +977,7 @@
     const got = await fetchFreshTotp(accountId, TOTP_MIN_FILL)
     if (!got || !setValue(el, got.code)) return false
     watchTotpExpiry(el, accountId, got.code, got.remaining)
-    if (!(opts && opts.silent)) toast(`已填入验证码（${got.remaining} 秒内有效）`)
+    if (!(opts && opts.silent)) toast(`验证码已填入，${got.remaining}s 内有效`)
     return true
   }
 
@@ -1040,16 +1040,16 @@
     if (!res.ok) {
       if (force) {
         const map = {
-          locked: 'Scrinova 已锁定，请先在应用中解锁',
-          'scrinova not running': 'Scrinova 未运行，请先启动应用',
+          locked: 'Scrinova 已锁定',
+          'scrinova not running': 'Scrinova 未运行',
         }
-        toast(map[res.error] || '无法连接 Scrinova：' + (res.error || ''), 'warn')
+        toast(map[res.error] || '连接失败：' + (res.error || ''), 'warn')
       }
       return
     }
     const list = (res.accounts || []).filter((a) => a.username || a.password)
     if (!list.length) {
-      if (force) toast('Scrinova 里没有匹配本站点的账号（检查账号地址是否填了该站点）', 'warn')
+      if (force) toast('没有匹配本站点的账号', 'warn')
       return
     }
 
@@ -1064,8 +1064,19 @@
         openAnchor(list, anchor)
         return
       }
-      toast('匹配到多个账号，请点击登录框选择要填充的账号', 'warn')
+      toast('匹配到多个账号，请在输入框选择', 'warn')
       return
+    }
+    // 常规自动触发不直接写输入框：单账号也弹锚定下拉，用户确认后再填
+    // （点选后按 autoSubmit 设置登录）。例外：桌面端「打开并填充」令牌
+    // （已在桌面端明确选号）与手动「填充当前页」（force）都是明确动作，
+    // 保持直接填
+    if (!force && !desktopToken) {
+      const anchor = f.user || f.pwd
+      if (anchor) {
+        openAnchor(list, anchor)
+        return
+      }
     }
     const acc = list[0]
 
@@ -1074,7 +1085,7 @@
       // 字段在但一个都没写进去：放开闸门等页面再变化时重试（有次数上限）
       autoTried = false
       autoAttempts++
-      if (force) toast('未找到可填充的字段（页面结构可能较特殊）', 'warn')
+      if (force) toast('未识别到登录字段', 'warn')
       return
     }
 
@@ -1083,7 +1094,7 @@
 
     // 有验证码 / 滑块（或本页刚出现过）：填完就交还用户，不点登录
     if (challenge || challengeRecent()) {
-      toast(`${summary}；检测到验证码/滑块，请手动完成验证后登录`, 'warn')
+      toast(`已填充 ${acc.title}，请完成验证后登录`, 'warn')
       return
     }
     // 有登录按钮：按设置自动提交，或给一个可点的「登录」按钮
@@ -1094,11 +1105,11 @@
         // 避免「提交 → 弹滑块 → 页面重渲染 → 再提交」的死循环。
         // 手动「填充当前页」= 用户明确要求，不受预算限制
         if (!force && submitBudgetLeft() <= 0) {
-          toast(`${summary}，已自动提交过，请手动完成登录`, 'warn')
+          toast('已自动提交过，请手动登录', 'warn')
           return
         }
         noteSubmit()
-        toast(`${summary}，正在登录…`)
+        toast('正在登录…')
         window.setTimeout(async () => {
           await ensureFreshTotp()
           submitForm(btn, f.pwd)
@@ -1145,38 +1156,38 @@
           const match = candidates[0]
           if (match.password === password) return
           const yes = await askBanner(
-            `Scrinova 中「${match.title}」的密码与本次输入不同，要更新吗？`,
+            `更新「${match.title}」的密码？`,
             '更新',
             '此站点不再询问',
           )
           if (yes === 'never') {
             await setSiteRule('never-ask')
-            toast('已设置：此站点不再弹出保存/更新询问')
+            toast('此站点已不再询问')
             return
           }
           if (!yes) return
           const r = await send({ type: 'update', account_id: match.id, password, username, url: location.href })
-          toast(r.ok ? '已更新 Scrinova 中的密码（旧密码保留在历史中）' : '更新失败：' + (r.error || ''), r.ok ? undefined : 'error')
+          toast(r.ok ? '密码已更新' : '更新失败：' + (r.error || ''), r.ok ? undefined : 'error')
           return
         }
 
         const picked = await pickUpdateBanner(candidates)
         if (picked === 'never') {
           await setSiteRule('never-ask')
-          toast('已设置：此站点不再弹出保存/更新询问')
+          toast('此站点已不再询问')
           return
         }
         if (!picked) return
         if (picked.password === password) return
         const r = await send({ type: 'update', account_id: picked.id, password, username, url: location.href })
-        toast(r.ok ? `已更新「${picked.title}」的密码（旧密码保留在历史中）` : '更新失败：' + (r.error || ''), r.ok ? undefined : 'error')
+        toast(r.ok ? `「${picked.title}」密码已更新` : '更新失败：' + (r.error || ''), r.ok ? undefined : 'error')
         return
       }
 
-      const yes = await askBanner('将该登录凭证保存到 Scrinova？', '保存', '此站点不再询问')
+      const yes = await askBanner('保存到 Scrinova？', '保存', '此站点不再询问')
       if (yes === 'never') {
         await setSiteRule('never-ask')
-        toast('已设置：此站点不再弹出保存/更新询问')
+        toast('此站点已不再询问')
         return
       }
       if (!yes) return
@@ -1187,7 +1198,7 @@
         password,
         title: location.host,
       })
-      toast(r.ok ? '已保存到 Scrinova' : '保存失败：' + (r.error || ''), r.ok ? undefined : 'error')
+      toast(r.ok ? '已保存' : '保存失败：' + (r.error || ''), r.ok ? undefined : 'error')
     } finally {
       saveBusy = false
     }
@@ -1355,7 +1366,7 @@
     const f = classifyInputs()
     const filled = await fillAccount(f, acc, true)
     if (!filled.length) {
-      toast('未找到可填充的字段（页面结构可能较特殊）', 'warn')
+      toast('未识别到登录字段', 'warn')
       return
     }
     const summary = `已填充 ${acc.title}：${filled.join(' / ')}`
@@ -1364,14 +1375,14 @@
     const challenge = detectChallenge()
     if (challenge) noteChallenge()
     if (challenge || challengeRecent()) {
-      toast(`${summary}；检测到验证码/滑块，请手动完成验证后登录`, 'warn')
+      toast(`已填充 ${acc.title}，请完成验证后登录`, 'warn')
       return
     }
     if (btn) {
       const auto = await getSetting('autoSubmit', true)
       if (auto) {
         noteSubmit() // 计入闸门：避免随后自动流程再补一刀
-        toast(`${summary}，正在登录…`)
+        toast('正在登录…')
         window.setTimeout(async () => {
           await ensureFreshTotp()
           submitForm(btn, f.pwd)
@@ -1465,7 +1476,15 @@
     window.clearTimeout(debounce)
     debounce = window.setTimeout(() => tryFill(false), 800)
   })
-  mo.observe(document.documentElement, { childList: true, subtree: true })
+  // 除节点增删外还要监听 class/style 变化：不少站点（如 Ant Design 的
+  // 扫码/密码登录双 tab）把两个表单都预渲染好、切 tab 只改 display——
+  // 纯 childList 监听永远等不到「字段出现」的那一刻
+  mo.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class', 'style'],
+  })
 
   // 僵尸退役时停掉启动期循环（心跳已在头部自注销）
   retireJobs.push(() => {
