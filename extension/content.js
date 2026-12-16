@@ -68,7 +68,12 @@
       不再消费桌面 pending，防止 120s 内误触发其他页面 */
   function readFillToken() {
     try {
-      const t = new URLSearchParams(window.location.search).get('scrfill')
+      // 令牌可能在 search，也可能被拼进 hash 段（SPA 地址 …/#/login?scrfill=…）
+      const h = window.location.hash || ''
+      const qi = h.indexOf('?')
+      const t =
+        new URLSearchParams(window.location.search).get('scrfill') ||
+        (qi >= 0 ? new URLSearchParams(h.slice(qi + 1)).get('scrfill') : '')
       return t && /^[a-f0-9]{16,64}$/i.test(t) ? t : ''
     } catch {
       return ''
@@ -79,8 +84,23 @@
   function stripFillToken() {
     try {
       const u = new URL(window.location.href)
-      if (!u.searchParams.has('scrfill')) return
-      u.searchParams.delete('scrfill')
+      let changed = false
+      if (u.searchParams.has('scrfill')) {
+        u.searchParams.delete('scrfill')
+        changed = true
+      }
+      // hash 段里的令牌也要清（SPA 地址 …/#/login?scrfill=…）
+      const qi = u.hash.indexOf('?')
+      if (qi >= 0) {
+        const hp = new URLSearchParams(u.hash.slice(qi + 1))
+        if (hp.has('scrfill')) {
+          hp.delete('scrfill')
+          const rest = hp.toString()
+          u.hash = u.hash.slice(0, qi) + (rest ? '?' + rest : '')
+          changed = true
+        }
+      }
+      if (!changed) return
       window.history.replaceState(null, '', u.pathname + u.search + u.hash)
     } catch {
       /* 忽略 */
@@ -1097,14 +1117,15 @@
       toast(`已填充 ${acc.title}，请完成验证后登录`, 'warn')
       return
     }
-    // 有登录按钮：按设置自动提交，或给一个可点的「登录」按钮
+    // 有登录按钮：明确动作（桌面端「打开并填充」交接 / 填充当前页）无论
+    // autoSubmit 开关都自动登录；常规触发仍按开关（关时给可点的「登录」按钮）
     if (btn) {
-      const auto = await getSetting('autoSubmit', true)
+      const auto = !!desktopToken || force || (await getSetting('autoSubmit', true))
       if (auto) {
         // 自动提交闸门：同一站点 90 秒内最多自动提交 2 次（跨页面重载生效），
         // 避免「提交 → 弹滑块 → 页面重渲染 → 再提交」的死循环。
-        // 手动「填充当前页」= 用户明确要求，不受预算限制
-        if (!force && submitBudgetLeft() <= 0) {
+        // 手动「填充当前页」/「打开并填充」= 用户明确要求，不受预算限制
+        if (!force && !desktopToken && submitBudgetLeft() <= 0) {
           toast('已自动提交过，请手动登录', 'warn')
           return
         }

@@ -25,7 +25,11 @@ export async function handleLocal(payload) {
       // 直接填充。无论单/多匹配都消费 pending（防残留：120s 内误触发其他页面自动填）
       const pendId = await vault.takePendingFillIf(out.map((a) => a.id))
       if (pendId) out = out.filter((a) => a.id === pendId)
-      return { ok: true, accounts: out }
+      // pending_fill 标记：content.js 据此认定本次为「打开并填充」显式动作
+      //（直接填充 + 自动登录），账号不匹配时 pending 不消费、标记不出
+      return pendId
+        ? { ok: true, accounts: out, pending_fill: true }
+        : { ok: true, accounts: out }
     }
 
     case 'save': {

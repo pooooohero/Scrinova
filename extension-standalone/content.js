@@ -69,7 +69,12 @@
       它时 get 才带 fill_token 经 NM 桥接取桌面数据——独立版不做常规探测 */
   function readFillToken() {
     try {
-      const t = new URLSearchParams(window.location.search).get('scrfill')
+      // 令牌可能在 search，也可能被拼进 hash 段（SPA 地址 …/#/login?scrfill=…）
+      const h = window.location.hash || ''
+      const qi = h.indexOf('?')
+      const t =
+        new URLSearchParams(window.location.search).get('scrfill') ||
+        (qi >= 0 ? new URLSearchParams(h.slice(qi + 1)).get('scrfill') : '')
       return t && /^[a-f0-9]{16,64}$/i.test(t) ? t : ''
     } catch {
       return ''
@@ -81,8 +86,23 @@
   function stripFillToken() {
     try {
       const u = new URL(window.location.href)
-      if (!u.searchParams.has('scrfill')) return
-      u.searchParams.delete('scrfill')
+      let changed = false
+      if (u.searchParams.has('scrfill')) {
+        u.searchParams.delete('scrfill')
+        changed = true
+      }
+      // hash 段里的令牌也要清（SPA 地址 …/#/login?scrfill=…）
+      const qi = u.hash.indexOf('?')
+      if (qi >= 0) {
+        const hp = new URLSearchParams(u.hash.slice(qi + 1))
+        if (hp.has('scrfill')) {
+          hp.delete('scrfill')
+          const rest = hp.toString()
+          u.hash = u.hash.slice(0, qi) + (rest ? '?' + rest : '')
+          changed = true
+        }
+      }
+      if (!changed) return
       window.history.replaceState(null, '', u.pathname + u.search + u.hash)
     } catch {
       /* 忽略 */
@@ -1075,6 +1095,9 @@
     // 桥接应答已回来（无论是否命中 fill）：地址栏标记使命完成，立刻清掉——
     // 刷新 / 分享 / 重定向不会再带着一次性 token 误触发桌面桥接
     if (res && res.ok && desktopToken) stripFillToken()
+    // 本次 get 是否真正消费了「打开并填充」交接（弹窗详情页预设的账号命中当前页）。
+    // 用响应标记而非预检查：pending 在场但账号不匹配当前页时不能放行直接填充
+    const pendingFill = !!(res && res.ok && res.pending_fill)
     if (
       !force &&
       !pendingMode &&
@@ -1116,10 +1139,10 @@
       return
     }
     // 常规自动触发不直接写输入框：单账号也弹锚定下拉，用户确认后再填
-    // （点选后按 autoSubmit 设置登录）。例外：桌面端「打开并填充」令牌
-    // （已在桌面端明确选号）与手动「填充当前页」（force）都是明确动作，
-    // 保持直接填
-    if (!force && !desktopToken) {
+    // （点选后按 autoSubmit 设置登录）。例外 = 明确动作，直接填充并按规则登录：
+    // ① 桌面端/弹窗「打开并填充」交接（desktopToken / pendingFill，已明确选号）
+    // ② 手动「填充当前页」（force）
+    if (!force && !desktopToken && !pendingFill) {
       const anchor = f.user || f.pwd
       if (anchor) {
         openAnchor(list, anchor)
@@ -1149,7 +1172,9 @@
     // 有登录按钮：按设置自动提交（默认开，与正式扩展一致），关闭时给一个
     // 可点的「登录」按钮（可选登录）
     if (btn) {
-      const auto = await getSetting('autoSubmit', true)
+      // 明确动作（打开并填充交接 / 填充当前页）无论 autoSubmit 开关都自动登录；
+      // 常规触发仍按开关（关时给可点的「登录」按钮）
+      const auto = pendingFill || !!desktopToken || force || (await getSetting('autoSubmit', true))
       if (auto) {
         // 自动提交闸门：同一站点 90 秒内最多自动提交 2 次（跨页面重载生效），
         // 避免「提交 → 弹滑块 → 页面重渲染 → 再提交」的死循环。

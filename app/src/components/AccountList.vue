@@ -401,7 +401,12 @@ async function openFirst(item: AccountListItem) {
     if (full.id) {
       const token = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).replace(/-/g, '')
       api.setDesktopPendingFill(full.id, token).catch(() => {})
-      openTarget += (openTarget.includes('?') ? '&' : '?') + 'scrfill=' + token
+      // 令牌必须插在 hash 之前：SPA 地址（…/#/login）若把参数拼到末尾会落进
+      // hash 段，location.search 读不到且会被前端路由重写掉，扩展识别不到交接
+      const hi = openTarget.indexOf('#')
+      const base = hi >= 0 ? openTarget.slice(0, hi) : openTarget
+      const hashPart = hi >= 0 ? openTarget.slice(hi) : ''
+      openTarget = base + (base.includes('?') ? '&' : '?') + 'scrfill=' + token + hashPart
     }
     await openUrl(openTarget)
     if (full.username) {
